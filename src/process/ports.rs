@@ -1,10 +1,10 @@
-use std::process::Command;
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use std::collections::HashMap;
 
 use crate::error::{Result, SweeperError};
+use crate::external::{self, Tool};
 use crate::process::ports_native;
 use crate::process::ProcessInfo;
 
@@ -55,9 +55,7 @@ fn lsof_exit_means_no_matches(status_code: Option<i32>, stdout_empty: bool) -> b
 }
 
 fn listening_ports_lsof() -> Result<Vec<(u16, u32)>> {
-    let output = Command::new("lsof")
-        .args(["-nP", "-iTCP", "-sTCP:LISTEN"])
-        .output()
+    let output = external::output(Tool::Lsof, &["-nP", "-iTCP", "-sTCP:LISTEN"])
         .map_err(|e| SweeperError::Lsof(e.to_string()))?;
     if !output.status.success() && output.stdout.is_empty() {
         // A machine with no TCP listeners must stay `Ok([])`. That is what the
@@ -81,9 +79,8 @@ fn listening_ports_lsof() -> Result<Vec<(u16, u32)>> {
 }
 
 fn pids_for_port_lsof(port: u16) -> Result<Vec<u32>> {
-    let output = Command::new("lsof")
-        .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
-        .output()
+    let port_arg = format!("-iTCP:{port}");
+    let output = external::output(Tool::Lsof, &["-nP", &port_arg, "-sTCP:LISTEN", "-t"])
         .map_err(|e| SweeperError::Lsof(e.to_string()))?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut pids = Vec::new();
