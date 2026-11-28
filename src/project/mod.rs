@@ -180,7 +180,7 @@ fn looks_like_path(arg: &str) -> bool {
 /// contains a project marker. `~/Library`, `/Applications`, and `.app` bundles
 /// are never project roots.
 fn project_from_path(start: &Path, home: Option<&Path>) -> Option<(String, String)> {
-    if path_text(start).is_some_and(is_systemish_path) {
+    if path_text(start).is_some_and(|text| is_systemish_path(text, home)) {
         return None;
     }
     let mut cur = start.to_path_buf();
@@ -212,7 +212,7 @@ fn ancestor_allowed(parent: &Path, child: &Path, home: Option<&Path>) -> bool {
     if is_fs_root(parent) || parent.as_os_str().is_empty() {
         return false;
     }
-    if path_text(parent).is_some_and(is_systemish_path) {
+    if path_text(parent).is_some_and(|text| is_systemish_path(text, home)) {
         return false;
     }
     if let Some(home) = home {
@@ -224,7 +224,7 @@ fn ancestor_allowed(parent: &Path, child: &Path, home: Option<&Path>) -> bool {
 }
 
 fn cwd_tree_blocked(path: &Path, home: Option<&Path>) -> bool {
-    path_text(path).is_some_and(is_systemish_path)
+    path_text(path).is_some_and(|text| is_systemish_path(text, home))
         || is_under_applications(path)
         || is_under_user_library(path, home)
 }
@@ -281,41 +281,57 @@ fn path_text(path: &Path) -> Option<&str> {
     path.to_str()
 }
 
-fn is_systemish_path(path: &str) -> bool {
+fn is_systemish_path(path: &str, home: Option<&Path>) -> bool {
+    // A tool directory under home stays excluded even when that home is a
+    // macOS temp dir (`/var/folders/...`), which the next check treats as user space.
+    if is_under_hidden_home_dir(path, home) {
+        return true;
+    }
     // macOS per-user temp lives under /var/folders; TempDir and tools use it.
     // Treat it as user space so a temp directory with a project marker still infers.
     if path.starts_with("/var/folders/") {
         return false;
     }
+    // `/opt` is vendor software (the same class as `/usr` and `/snap`), which
+    // covers installs such as `/opt/cursor` without naming one environment.
     let prefixes = [
-        "/bin",
-        "/sbin",
-        "/usr",
-        "/lib",
-        "/lib64",
-        "/System",
-        "/proc",
-        "/run",
-        "/var",
-        "/dev",
-        "/etc",
-        "/snap",
-        "/boot",
-        "/sys",
-        "/srv",
-        "/mnt",
-        "/media",
-        "/root",
-        "/opt/cursor",
-        "/home/ubuntu/.cursor-server",
-        "/home/ubuntu/.cursor",
+        "/bin", "/sbin", "/usr", "/lib", "/lib64", "/System", "/proc", "/run", "/var", "/dev",
+        "/etc", "/snap", "/boot", "/sys", "/srv", "/mnt", "/media", "/root", "/opt",
     ];
     prefixes.iter().any(|prefix| has_path_prefix(path, prefix))
 }
 
+/// A hidden directory directly under the home directory is a tool or config
+/// tree (`~/.cursor`, `~/.cursor-server`, `~/.vscode-server`), not a project.
+fn is_under_hidden_home_dir(path: &str, home: Option<&Path>) -> bool {
+    let Some(home) = home.and_then(Path::to_str) else {
+        return false;
+    };
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return false;
+    }
+    let Some(rest) = strip_path_prefix(path, home).filter(|rest| !rest.is_empty()) else {
+        return false;
+    };
+    rest.split('/').next().is_some_and(is_hidden_dir_name)
+}
+
+fn is_hidden_dir_name(name: &str) -> bool {
+    name.len() > 1 && name.starts_with('.') && name != ".."
+}
+
 fn has_path_prefix(path: &str, prefix: &str) -> bool {
-    path.strip_prefix(prefix)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    strip_path_prefix(path, prefix).is_some()
+}
+
+fn strip_path_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(prefix)?;
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix('/')
+    }
 }
 
 pub fn group_projects(procs: &[ProcessInfo]) -> Vec<ProjectGroup> {
@@ -448,18 +464,73 @@ mod tests {
     fn skips_system_paths() {
         let p = proc(1, "bash", Some("/usr/bin"), None);
         assert!(infer_project(&p).is_none());
-        let p = proc(2, "node", Some("/home/ubuntu/.cursor-server/bin"), None);
-        assert!(infer_project(&p).is_none());
         let p = proc(3, "snap", Some("/snap/firefox/current"), None);
         assert!(infer_project(&p).is_none());
         let p = proc(4, "node", Some("/var/log/my-app"), None);
         assert!(infer_project(&p).is_none());
+        assert!(is_systemish_path("/opt", None));
+        assert!(is_systemish_path("/opt/cursor/resources/app", None));
+        assert!(is_systemish_path("/opt/homebrew/bin", None));
+        assert!(!is_systemish_path("/optional/cursor", None));
+        let other_home = Path::new("/home/someone");
+        assert!(!is_systemish_path(
+            "/home/ubuntu/.cursor-server/bin",
+            Some(other_home)
+        ));
+        assert!(!is_systemish_path("/home/ubuntu/.cursor", Some(other_home)));
+        assert!(is_systemish_path(
+            "/home/someone/.cursor-server/bin",
+            Some(other_home)
+        ));
+        assert!(!is_systemish_path(
+            "/home/someone/dev/my-app",
+            Some(other_home)
+        ));
+        let temp_home = Path::new("/var/folders/xx/yyyy/T/home/me");
+        assert!(is_systemish_path(
+            "/var/folders/xx/yyyy/T/home/me/.cursor-server/bin",
+            Some(temp_home)
+        ));
+        assert!(!is_systemish_path(
+            "/var/folders/xx/yyyy/T/home/me/dev/my-app",
+            Some(temp_home)
+        ));
+    }
+
+    #[test]
+    fn hidden_tool_dir_under_home_is_not_a_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home").join("me");
+        let server = home.join(".cursor-server");
+        let server_bin = server.join("bin");
+        std::fs::create_dir_all(&server_bin).unwrap();
+        std::fs::write(server.join("package.json"), "{}\n").unwrap();
+        let cursor = home.join(".cursor");
+        std::fs::create_dir_all(cursor.join("plugins")).unwrap();
+        std::fs::write(cursor.join("plugins").join("package.json"), "{}\n").unwrap();
+
+        let server_proc = proc(2, "node", Some(server_bin.to_str().unwrap()), None);
+        assert!(infer_project_with_home(&server_proc, Some(home.as_path())).is_none());
+        let cursor_proc = proc(3, "node", Some(cursor.to_str().unwrap()), None);
+        assert!(infer_project_with_home(&cursor_proc, Some(home.as_path())).is_none());
+
+        let project = marked_dir(&home.join("dev"), "my-app");
+        let shown = proc(4, "node", Some(project.to_str().unwrap()), None);
+        let (name, path) = infer_project_with_home(&shown, Some(home.as_path())).unwrap();
+        assert_eq!(name, "my-app");
+        assert_eq!(path, project.to_string_lossy());
+
+        let nested_hidden = marked_dir(&home.join("dev"), ".hidden-app");
+        let hidden = proc(5, "node", Some(nested_hidden.to_str().unwrap()), None);
+        let (name, _) = infer_project_with_home(&hidden, Some(home.as_path())).unwrap();
+        assert_eq!(name, ".hidden-app");
     }
 
     #[test]
     fn allows_macos_var_folders_temp_cwd_with_marker() {
         assert!(!is_systemish_path(
-            "/var/folders/xx/yyyy/T/sweeper-proj-abc/my-app"
+            "/var/folders/xx/yyyy/T/sweeper-proj-abc/my-app",
+            None,
         ));
         let bare = proc(
             1,
