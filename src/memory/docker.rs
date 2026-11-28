@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::process::Command;
 
 use super::format::parse_docker_bytes;
+use crate::external::{self, Tool};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerStat {
@@ -11,10 +11,8 @@ pub struct ContainerStat {
 }
 
 pub fn docker_available() -> bool {
-    Command::new("docker")
-        .args(["info", "--format", "{{.ServerVersion}}"])
-        .output()
-        .map(|o| o.status.success())
+    external::output(Tool::Docker, &["info", "--format", "{{.ServerVersion}}"])
+        .map(|output| output.status.success())
         .unwrap_or(false)
 }
 
@@ -69,23 +67,25 @@ fn parse_ps_status(ps_output: &str) -> HashMap<String, String> {
 }
 
 pub fn parse_container_stats() -> anyhow::Result<Vec<ContainerStat>> {
-    let stats = Command::new("docker")
-        .args([
+    let stats = external::output(
+        Tool::Docker,
+        &[
             "stats",
             "--no-stream",
             "--format",
             "{{.Name}}\t{{.MemUsage}}",
-        ])
-        .output()?;
+        ],
+    )?;
     if !stats.status.success() {
         anyhow::bail!(
             "docker stats failed: {}",
             String::from_utf8_lossy(&stats.stderr)
         );
     }
-    let ps = Command::new("docker")
-        .args(["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"])
-        .output()?;
+    let ps = external::output(
+        Tool::Docker,
+        &["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"],
+    )?;
     if !ps.status.success() {
         anyhow::bail!("docker ps failed: {}", String::from_utf8_lossy(&ps.stderr));
     }

@@ -36,14 +36,12 @@ fn linux_controlling_tty(pid: u32) -> bool {
 
 #[cfg(target_os = "macos")]
 fn macos_controlling_tty(pid: u32) -> bool {
-    use std::process::Command;
-    let output = match Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "tty="])
-        .output()
-    {
-        Ok(o) => o,
-        Err(_) => return false,
-    };
+    let pid_arg = pid.to_string();
+    let output =
+        match crate::external::output(crate::external::Tool::Ps, &["-p", &pid_arg, "-o", "tty="]) {
+            Ok(o) => o,
+            Err(_) => return false,
+        };
     if !output.status.success() {
         return false;
     }

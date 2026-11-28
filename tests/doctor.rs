@@ -46,6 +46,42 @@ fn doctor_json_output() {
 }
 
 #[test]
+fn doctor_prints_resolved_external_paths() {
+    let checks = collect_checks();
+    for name in ["lsof fallback", "docker CLI", "orb CLI"] {
+        let check = checks.iter().find(|c| c.name == name).expect(name);
+        if check.status == CheckStatus::Pass {
+            assert!(
+                std::path::Path::new(&check.message).is_absolute(),
+                "{name} should print the resolved path, got {}",
+                check.message
+            );
+        }
+    }
+}
+
+#[test]
+fn doctor_cli_prints_resolved_lsof_path() {
+    std::env::set_var("NO_COLOR", "1");
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .arg("doctor")
+        .output()
+        .expect("run sw doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lsof = collect_checks()
+        .into_iter()
+        .find(|check| check.name == "lsof fallback")
+        .expect("lsof check");
+    if lsof.status == CheckStatus::Pass {
+        assert!(
+            stdout.contains(&lsof.message),
+            "stdout missing resolved path {}:\n{stdout}",
+            lsof.message
+        );
+    }
+}
+
+#[test]
 fn check_status_serialization() {
     assert_eq!(
         serde_json::to_string(&CheckStatus::Pass).unwrap(),

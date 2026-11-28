@@ -1,8 +1,8 @@
 use std::path::Path;
-use std::process::Command;
 
 use serde::Serialize;
 
+use crate::external::{self, Resolution, Tool};
 use crate::history::history_path;
 use crate::json_output::emit_json;
 use crate::process::ports_native;
@@ -160,19 +160,25 @@ fn native_port_message() -> String {
 }
 
 fn check_lsof() -> DiagnosticCheck {
-    let found = Command::new("lsof").arg("-v").output().is_ok() || which::which("lsof").is_ok();
-    if found {
-        DiagnosticCheck {
+    match external::resolution(Tool::Lsof) {
+        Resolution::Found(path) => DiagnosticCheck {
             name: "lsof fallback".into(),
             status: CheckStatus::Pass,
-            message: "on PATH".into(),
-        }
-    } else {
-        DiagnosticCheck {
+            message: path.display().to_string(),
+        },
+        Resolution::NotFound => DiagnosticCheck {
             name: "lsof fallback".into(),
             status: CheckStatus::Warn,
             message: "not found (fallback unavailable if native lookup fails)".into(),
-        }
+        },
+        Resolution::Refused(path) => DiagnosticCheck {
+            name: "lsof fallback".into(),
+            status: CheckStatus::Warn,
+            message: format!(
+                "refusing {} (user-writable directory); fallback unavailable",
+                path.display()
+            ),
+        },
     }
 }
 
@@ -290,28 +296,33 @@ fn open_private(path: &Path) -> std::io::Result<()> {
 }
 
 fn check_orb_cli() -> DiagnosticCheck {
-    cli_warn_check("orb CLI", "orb")
+    cli_from_resolution("orb CLI", "orb", external::resolution(Tool::Orb))
 }
 
 fn check_docker_cli() -> DiagnosticCheck {
-    cli_warn_check("docker CLI", "docker")
+    cli_from_resolution("docker CLI", "docker", external::resolution(Tool::Docker))
 }
 
-fn cli_warn_check(name: &str, bin: &str) -> DiagnosticCheck {
-    let reachable =
-        Command::new(bin).arg("--version").output().is_ok() || which::which(bin).is_ok();
-    if reachable {
-        DiagnosticCheck {
+fn cli_from_resolution(name: &str, bin: &str, resolution: &Resolution) -> DiagnosticCheck {
+    match resolution {
+        Resolution::Found(path) => DiagnosticCheck {
             name: name.into(),
             status: CheckStatus::Pass,
-            message: "reachable".into(),
-        }
-    } else {
-        DiagnosticCheck {
+            message: path.display().to_string(),
+        },
+        Resolution::NotFound => DiagnosticCheck {
             name: name.into(),
             status: CheckStatus::Warn,
             message: format!("{bin} not on PATH (OrbStack/Docker features limited)"),
-        }
+        },
+        Resolution::Refused(path) => DiagnosticCheck {
+            name: name.into(),
+            status: CheckStatus::Warn,
+            message: format!(
+                "refusing {} (user-writable directory); {bin} features limited",
+                path.display()
+            ),
+        },
     }
 }
 
@@ -342,28 +353,6 @@ fn display_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-mod which {
-    use std::process::Command;
-
-    pub fn which(bin: &str) -> Result<(), ()> {
-        let found = Command::new("which")
-            .arg(bin)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-            || Command::new("command")
-                .args(["-v", bin])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-        if found {
-            Ok(())
-        } else {
-            Err(())
-        }
-    }
-}
-
 mod atty {
     pub enum Stream {
         Stdout,
@@ -378,6 +367,8 @@ mod atty {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -393,6 +384,50 @@ mod tests {
         let check = check_binary();
         assert_eq!(check.status, CheckStatus::Pass);
         assert!(!check.message.is_empty());
+    }
+
+    #[test]
+    fn docker_and_orb_checks_print_the_resolved_path() {
+        let docker = cli_from_resolution(
+            "docker CLI",
+            "docker",
+            &Resolution::Found(PathBuf::from("/usr/bin/docker")),
+        );
+        assert_eq!(docker.status, CheckStatus::Pass);
+        assert_eq!(docker.message, "/usr/bin/docker");
+
+        let orb = cli_from_resolution(
+            "orb CLI",
+            "orb",
+            &Resolution::Found(PathBuf::from("/usr/local/bin/orb")),
+        );
+        assert_eq!(orb.status, CheckStatus::Pass);
+        assert_eq!(orb.message, "/usr/local/bin/orb");
+    }
+
+    #[test]
+    fn cli_check_warns_when_the_tool_is_missing_or_refused() {
+        let missing = cli_from_resolution("docker CLI", "docker", &Resolution::NotFound);
+        assert_eq!(missing.status, CheckStatus::Warn);
+        assert!(missing.message.contains("docker"));
+        assert!(missing.message.contains("not on PATH"));
+
+        let refused = cli_from_resolution(
+            "orb CLI",
+            "orb",
+            &Resolution::Refused(PathBuf::from("/tmp/bin/orb")),
+        );
+        assert_eq!(refused.status, CheckStatus::Warn);
+        assert!(refused.message.contains("/tmp/bin/orb"));
+        assert!(refused.message.contains("user-writable"));
+    }
+
+    #[test]
+    fn lsof_check_prints_an_absolute_path_when_resolved() {
+        let check = check_lsof();
+        if check.status == CheckStatus::Pass {
+            assert!(Path::new(&check.message).is_absolute(), "{}", check.message);
+        }
     }
 
     #[test]

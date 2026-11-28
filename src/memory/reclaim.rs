@@ -1,8 +1,7 @@
-use std::process::Command;
-
 use super::docker::docker_available;
 use super::format::{format_bytes, format_estimate};
 use super::{collect_memory_report, MemoryReport};
+use crate::external::{self, Tool};
 
 /// Heuristic split of unattributed VM memory into reclaimable sources.
 const PAGE_CACHE_RATIO: f64 = 0.64;
@@ -37,8 +36,9 @@ impl ReclaimBackend for LiveReclaimBackend {
         if !docker_available() {
             anyhow::bail!("Docker is not available; cannot reclaim OrbStack VM caches");
         }
-        let output = Command::new("docker")
-            .args([
+        let output = external::output(
+            Tool::Docker,
+            &[
                 "run",
                 "--rm",
                 "--privileged",
@@ -46,8 +46,8 @@ impl ReclaimBackend for LiveReclaimBackend {
                 "sh",
                 "-c",
                 "sync; echo 3 > /proc/sys/vm/drop_caches",
-            ])
-            .output()?;
+            ],
+        )?;
         if !output.status.success() {
             anyhow::bail!(
                 "cache reclaim failed: {}",

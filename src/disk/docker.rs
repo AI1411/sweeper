@@ -1,5 +1,4 @@
-use std::process::Command;
-
+use crate::external::{self, Tool};
 use crate::memory::parse_docker_bytes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,10 +16,8 @@ pub struct DockerDiskReport {
 }
 
 pub fn docker_disk_available() -> bool {
-    Command::new("docker")
-        .args(["info", "--format", "{{.ServerVersion}}"])
-        .output()
-        .map(|o| o.status.success())
+    external::output(Tool::Docker, &["info", "--format", "{{.ServerVersion}}"])
+        .map(|output| output.status.success())
         .unwrap_or(false)
 }
 
@@ -67,7 +64,7 @@ fn parse_reclaimable_token(token: &str) -> Option<u64> {
 }
 
 pub fn collect_docker_disk_report() -> anyhow::Result<DockerDiskReport> {
-    let output = Command::new("docker").args(["system", "df"]).output()?;
+    let output = external::output(Tool::Docker, &["system", "df"])?;
     if !output.status.success() {
         anyhow::bail!(
             "docker system df failed: {}",

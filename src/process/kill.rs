@@ -170,9 +170,9 @@ fn linux_proc_is_zombie(pid: u32) -> bool {
 /// process is missing from the snapshot. `ps` still prints `Z` for it.
 #[cfg(not(target_os = "linux"))]
 fn ps_stat_is_zombie(pid: u32) -> bool {
-    let Ok(output) = std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
+    let pid_arg = pid.to_string();
+    let Ok(output) =
+        crate::external::output(crate::external::Tool::Ps, &["-o", "stat=", "-p", &pid_arg])
     else {
         return false;
     };
@@ -1403,10 +1403,11 @@ mod tests {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let Ok(output) = std::process::Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-            else {
+            let pid_arg = pid.to_string();
+            let Ok(output) = crate::external::output(
+                crate::external::Tool::Ps,
+                &["-o", "stat=", "-p", &pid_arg],
+            ) else {
                 return false;
             };
             String::from_utf8_lossy(&output.stdout)

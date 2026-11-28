@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use directories::{ProjectDirs, UserDirs};
 use serde::{Deserialize, Serialize};
+
+use crate::external::{self, Tool};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheEntry {
@@ -126,7 +127,7 @@ fn now_ms() -> u128 {
 
 fn dir_size_du(path: &Path) -> Option<u64> {
     let path_str = path.to_str()?;
-    let output = Command::new("du").args(["-sk", path_str]).output().ok()?;
+    let output = external::output(Tool::Du, &["-sk", path_str]).ok()?;
     if !output.status.success() {
         return None;
     }
