@@ -331,10 +331,7 @@ pub fn is_likely_active_session(
             return true;
         }
     }
-    if listening && has_controlling_tty(p.pid) && has_interactive_shell_ancestor(p, by_pid) {
-        return true;
-    }
-    false
+    listening && has_controlling_tty(p.pid) && has_interactive_shell_ancestor(p, by_pid)
 }
 
 const IDE_LAUNCHERS: &[&str] = &[

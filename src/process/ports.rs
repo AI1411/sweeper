@@ -49,12 +49,22 @@ pub fn parse_lsof_listen_line(line: &str) -> Option<(u32, u16)> {
     Some((pid, port))
 }
 
+/// `lsof` exits 1 with empty stdout when no file matches.
+fn lsof_exit_means_no_matches(status_code: Option<i32>, stdout_empty: bool) -> bool {
+    stdout_empty && status_code == Some(1)
+}
+
 fn listening_ports_lsof() -> Result<Vec<(u16, u32)>> {
     let output = Command::new("lsof")
         .args(["-nP", "-iTCP", "-sTCP:LISTEN"])
         .output()
         .map_err(|e| SweeperError::Lsof(e.to_string()))?;
     if !output.status.success() && output.stdout.is_empty() {
+        // A machine with no TCP listeners must stay `Ok([])`. That is what the
+        // native scan returned before an empty result fell back to lsof.
+        if lsof_exit_means_no_matches(output.status.code(), true) {
+            return Ok(Vec::new());
+        }
         return Err(SweeperError::Lsof(format!(
             "exit {}",
             output.status.code().unwrap_or(-1)
@@ -85,20 +95,29 @@ fn pids_for_port_lsof(port: u16) -> Result<Vec<u32>> {
     Ok(pids)
 }
 
-fn fetch_listening_ports() -> Result<Vec<(u16, u32)>> {
-    match ports_native::try_listening_ports() {
-        Some(result) => match result {
-            Ok(pairs) => Ok(pairs),
-            Err(_) => {
-                hint_lsof_fallback();
-                listening_ports_lsof()
-            }
-        },
-        None => {
+fn select_native_or_lsof<T>(
+    native: Option<Result<T>>,
+    usable: impl FnOnce(&T) -> bool,
+    lsof: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    match native {
+        Some(Ok(value)) if usable(&value) => Ok(value),
+        // `Ok(empty)` is not success: a broken libproc scan used to return that
+        // and skip `lsof`, so every port feature reported nothing.
+        _ => {
             hint_lsof_fallback();
-            listening_ports_lsof()
+            lsof()
         }
     }
+}
+
+fn fetch_listening_ports() -> Result<Vec<(u16, u32)>> {
+    let pairs = select_native_or_lsof(
+        ports_native::try_listening_ports(),
+        |pairs| ports_native::native_list_usable(pairs),
+        listening_ports_lsof,
+    )?;
+    Ok(ports_native::dedup_pairs(pairs))
 }
 
 pub fn listening_ports() -> Result<Vec<(u16, u32)>> {
@@ -126,19 +145,14 @@ pub fn listening_ports_cached(bypass_cache: bool) -> Result<Vec<(u16, u32)>> {
 
 /// Resolve PIDs listening on `port`. Single-port callers may use targeted native/lsof lookup.
 pub fn pids_for_port(port: u16) -> Result<Vec<u32>> {
-    match ports_native::try_pids_for_port(port) {
-        Some(result) => match result {
-            Ok(pids) => Ok(pids),
-            Err(_) => {
-                hint_lsof_fallback();
-                pids_for_port_lsof(port)
-            }
-        },
-        None => {
-            hint_lsof_fallback();
-            pids_for_port_lsof(port)
-        }
-    }
+    let mut pids = select_native_or_lsof(
+        ports_native::try_pids_for_port(port),
+        |pids| ports_native::native_list_usable(pids),
+        || pids_for_port_lsof(port),
+    )?;
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(pids)
 }
 
 /// Resolve multiple ports using the cached LISTEN table when possible.
@@ -203,5 +217,60 @@ mod cache_tests {
         let map = pids_for_ports(&[1]).expect("single");
         assert_eq!(map.len(), 1);
         assert!(map.contains_key(&1));
+    }
+
+    #[test]
+    fn empty_native_listen_falls_back_to_lsof() {
+        let selected = select_native_or_lsof(
+            Some(Ok(Vec::<(u16, u32)>::new())),
+            |pairs| ports_native::native_list_usable(pairs),
+            || Ok(vec![(3000, 42), (3000, 42)]),
+        )
+        .expect("lsof pairs");
+        assert_eq!(ports_native::dedup_pairs(selected), vec![(3000, 42)]);
+    }
+
+    #[test]
+    fn nonempty_native_listen_skips_lsof() {
+        let selected = select_native_or_lsof(
+            Some(Ok(vec![(80, 1), (80, 1)])),
+            |pairs| ports_native::native_list_usable(pairs),
+            || panic!("lsof should not run when native lookup found listeners"),
+        )
+        .expect("native pairs");
+        assert_eq!(ports_native::dedup_pairs(selected), vec![(80, 1)]);
+    }
+
+    #[test]
+    fn native_listen_error_falls_back_to_lsof() {
+        let selected = select_native_or_lsof(
+            Some(Err(SweeperError::Lsof("proc_pidfdinfo failed".into()))),
+            |pairs: &Vec<(u16, u32)>| ports_native::native_list_usable(pairs),
+            || Ok(vec![(9, 9)]),
+        )
+        .expect("lsof pairs");
+        assert_eq!(selected, vec![(9, 9)]);
+    }
+
+    #[test]
+    fn lsof_exit_one_with_empty_stdout_is_no_listeners() {
+        assert!(lsof_exit_means_no_matches(Some(1), true));
+        assert!(!lsof_exit_means_no_matches(Some(1), false));
+        assert!(!lsof_exit_means_no_matches(Some(2), true));
+        assert!(!lsof_exit_means_no_matches(None, true));
+    }
+
+    #[test]
+    fn empty_native_port_pids_fall_back_to_lsof() {
+        let selected = select_native_or_lsof(
+            Some(Ok(Vec::<u32>::new())),
+            |pids| ports_native::native_list_usable(pids),
+            || Ok(vec![7, 7]),
+        )
+        .expect("lsof pids");
+        let mut selected = selected;
+        selected.sort_unstable();
+        selected.dedup();
+        assert_eq!(selected, vec![7]);
     }
 }

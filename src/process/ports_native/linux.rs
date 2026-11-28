@@ -83,7 +83,7 @@ pub fn listening_ports() -> Result<Vec<(u16, u32)>> {
             pairs.push((port, *pid));
         }
     }
-    Ok(pairs)
+    Ok(super::dedup_pairs(pairs))
 }
 
 pub fn pids_for_port(port: u16) -> Result<Vec<u32>> {
