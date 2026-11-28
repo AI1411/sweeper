@@ -1,6 +1,4 @@
-use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::json_output::{emit_json, ProjectJson};
-use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
@@ -8,6 +6,7 @@ use crate::project::{find_projects_by_name, group_projects, ProjectGroup};
 use crate::style;
 
 use super::confirm::confirm;
+use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 
 pub fn run_project(
     name: Option<String>,
@@ -191,53 +190,20 @@ fn kill_named(
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
-    let mut outcomes = Vec::new();
-    for p in &g.processes {
-        let mut use_force = force;
-        let mut outcome = kill_pid(
-            p.pid,
-            &p.name,
-            p.start_time,
-            KillOptions::new(use_force, allow_other_users),
-        )?;
-        if outcome == KillOutcome::StillAlive
-            && !use_force
-            && confirm(&format!("PID {} still alive. Force kill?", p.pid))?
-        {
-            use_force = true;
-            outcome = kill_pid(
-                p.pid,
-                &p.name,
-                p.start_time,
-                KillOptions::new(true, allow_other_users),
-            )?;
-        }
-        let signal = if use_force && outcome == KillOutcome::ForceKilled {
-            KillSignal::Kill
-        } else {
-            KillSignal::Term
-        };
-        record_history(entry_for_process(
-            p.pid,
-            &p.name,
-            p.ports.clone(),
-            signal,
-            outcome.to_string(),
-            Some(p),
-        ));
-        println!(
-            "{} {} {}: {}",
-            style::process_name(&p.name),
-            style::dim("pid"),
-            style::pid(p.pid),
-            style::kill_outcome(outcome)
-        );
-        outcomes.push(crate::report::KillResult::new(
-            p.memory_bytes,
-            p.ports.clone(),
-            outcome,
-        ));
-    }
+    let specs: Vec<(u32, &str, u64)> = g
+        .processes
+        .iter()
+        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .collect();
+    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
+        confirm_force(ForcePrompt::PidStillAlive, pid)
+    })?;
+    let outcomes: Vec<_> = g
+        .processes
+        .iter()
+        .zip(&kills)
+        .map(|(process, kill)| record_and_print(process, kill))
+        .collect();
     crate::report::print_kill_summary(&outcomes);
     Ok(())
 }

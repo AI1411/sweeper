@@ -3,9 +3,9 @@ use crate::clean::{
     propose_leftovers, summarize, zombie_notices, CleanSummary, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
+use crate::commands::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
 use crate::disk::collect_docker_disk_report;
-use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
     CleanZombieJson, ReclaimEstimateJson, ReclaimResultJson,
@@ -14,7 +14,6 @@ use crate::memory::{
     collect_memory_report, estimate_reclaim, execute_reclaim, format_bytes, format_estimate,
     format_reclaim_result, LiveReclaimBackend, ReclaimEstimate, ReclaimResult,
 };
-use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
@@ -75,52 +74,20 @@ pub fn run_clean(
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
-    let mut outcomes = Vec::new();
-    for idx in to_kill {
-        let c = &proposals[idx];
-        let p = &c.process;
-        let mut use_force = force;
-        let mut outcome = kill_pid(
-            p.pid,
-            &p.name,
-            p.start_time,
-            KillOptions::new(use_force, allow_other_users),
-        )?;
-        if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
-            use_force = true;
-            outcome = kill_pid(
-                p.pid,
-                &p.name,
-                p.start_time,
-                KillOptions::new(true, allow_other_users),
-            )?;
-        }
-        let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
-            KillSignal::Kill
-        } else {
-            KillSignal::Term
-        };
-        record_history(entry_for_process(
-            p.pid,
-            &p.name,
-            p.ports.clone(),
-            signal,
-            outcome.to_string(),
-            Some(p),
-        ));
-        println!(
-            "{} {} {}: {}",
-            style::process_name(&p.name),
-            style::dim("pid"),
-            style::pid(p.pid),
-            style::kill_outcome(outcome)
-        );
-        outcomes.push(crate::report::KillResult::new(
-            p.memory_bytes,
-            p.ports.clone(),
-            outcome,
-        ));
-    }
+    let chosen: Vec<&crate::process::ProcessInfo> =
+        to_kill.iter().map(|&idx| &proposals[idx].process).collect();
+    let specs: Vec<(u32, &str, u64)> = chosen
+        .iter()
+        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .collect();
+    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
+        confirm_force(ForcePrompt::Short, pid)
+    })?;
+    let outcomes: Vec<_> = chosen
+        .iter()
+        .zip(&kills)
+        .map(|(process, kill)| record_and_print(process, kill))
+        .collect();
     crate::report::print_kill_summary(&outcomes);
 
     let reclaim_result = try_post_clean_reclaim(reclaim_estimate.as_ref())?;
@@ -510,6 +477,7 @@ mod tests {
     use super::*;
     use crate::clean::CleanSummary;
     use crate::memory::ReclaimEstimate;
+    use crate::process::kill::KillOutcome;
 
     fn sample_estimate() -> ReclaimEstimate {
         ReclaimEstimate {

@@ -68,12 +68,23 @@ pub struct ProcessIdentity {
 type KillHook = Box<dyn Fn(u32, &str, bool) -> Result<KillOutcome> + Send + Sync>;
 type IdentityHook = Box<dyn Fn(u32) -> Option<ProcessIdentity> + Send + Sync>;
 type SignalHook = Box<dyn Fn(u32, Signal) -> std::result::Result<(), Errno> + Send + Sync>;
+type TermWaitHook = Box<dyn Fn(usize) + Send + Sync>;
 
 static KILL_HOOK: OnceLock<Mutex<Option<KillHook>>> = OnceLock::new();
 static IDENTITY_HOOK: OnceLock<Mutex<Option<IdentityHook>>> = OnceLock::new();
 static SIGNAL_HOOK: OnceLock<Mutex<Option<SignalHook>>> = OnceLock::new();
+static TERM_WAIT_HOOK: OnceLock<Mutex<Option<TermWaitHook>>> = OnceLock::new();
 
 const BATCH_TERM_WAIT: Duration = Duration::from_secs(2);
+const TERM_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How many batch targets are still alive during the SIGTERM wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TermWaitProgress {
+    pub alive: usize,
+    pub total: usize,
+    pub elapsed: Duration,
+}
 
 fn hook_slot() -> &'static Mutex<Option<KillHook>> {
     KILL_HOOK.get_or_init(|| Mutex::new(None))
@@ -87,6 +98,10 @@ fn signal_slot() -> &'static Mutex<Option<SignalHook>> {
     SIGNAL_HOOK.get_or_init(|| Mutex::new(None))
 }
 
+fn term_wait_slot() -> &'static Mutex<Option<TermWaitHook>> {
+    TERM_WAIT_HOOK.get_or_init(|| Mutex::new(None))
+}
+
 #[cfg(test)]
 fn set_signal_hook(hook: Option<SignalHook>) {
     *signal_slot().lock().unwrap_or_else(|err| err.into_inner()) = hook;
@@ -95,6 +110,14 @@ fn set_signal_hook(hook: Option<SignalHook>) {
 /// Test-only hook for integration tests. Clears when `None`.
 pub fn set_kill_hook(hook: Option<KillHook>) {
     *hook_slot().lock().unwrap_or_else(|err| err.into_inner()) = hook;
+}
+
+/// Test-only hook invoked once per batch wait, with the number of processes
+/// in that wait. When set, it replaces the real 50 ms poll. Clears when `None`.
+pub fn set_term_wait_hook(hook: Option<TermWaitHook>) {
+    *term_wait_slot()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner()) = hook;
 }
 
 /// Test-only override for the pre-signal process lookup. Clears when `None`.
@@ -183,6 +206,9 @@ pub fn kill_pid(pid: u32, name: &str, start_time: u64, opts: KillOptions) -> Res
 /// start time must still match the snapshot. A miss is
 /// [`KillOutcome::AlreadyGone`] and is not signaled.
 ///
+/// The SIGTERM wait polls every 50 ms and returns as soon as every signaled
+/// target has exited. Two seconds is the upper bound, not a fixed sleep.
+///
 /// `ESRCH` is [`KillOutcome::AlreadyExited`] and `EPERM` is
 /// [`KillOutcome::PermissionDenied`]. Both stay in the returned list, and the
 /// remaining targets are still signaled.
@@ -190,18 +216,45 @@ pub fn kill_pids_batch(
     targets: &[(u32, &str, u64)],
     opts: KillOptions,
 ) -> Result<Vec<(u32, KillOutcome)>> {
-    let guard = KillGuard::live(opts.allow_other_users);
-    kill_pids_batch_with_guard(targets, opts.force, &guard)
+    kill_pids_batch_reporting(targets, opts, |_| {})
 }
 
+/// Same as [`kill_pids_batch`], and reports each SIGTERM poll so a UI can show
+/// progress without blocking on the wait.
+pub fn kill_pids_batch_reporting<F>(
+    targets: &[(u32, &str, u64)],
+    opts: KillOptions,
+    mut report: F,
+) -> Result<Vec<(u32, KillOutcome)>>
+where
+    F: FnMut(TermWaitProgress),
+{
+    let guard = KillGuard::live(opts.allow_other_users);
+    kill_pids_batch_with_guard_reporting(targets, opts.force, &guard, &mut report)
+}
+
+#[cfg(test)]
 fn kill_pids_batch_with_guard(
     targets: &[(u32, &str, u64)],
     force: bool,
     guard: &KillGuard,
 ) -> Result<Vec<(u32, KillOutcome)>> {
+    kill_pids_batch_with_guard_reporting(targets, force, guard, &mut |_| {})
+}
+
+fn kill_pids_batch_with_guard_reporting<F>(
+    targets: &[(u32, &str, u64)],
+    force: bool,
+    guard: &KillGuard,
+    report: &mut F,
+) -> Result<Vec<(u32, KillOutcome)>>
+where
+    F: FnMut(TermWaitProgress),
+{
     let verify = identity_hook_installed();
     let mut outcomes: Vec<(u32, Option<KillOutcome>)> = Vec::with_capacity(targets.len());
     let mut pending: Vec<(usize, Pid, &str, u64)> = Vec::new();
+    let mut hooked: Vec<u32> = Vec::new();
 
     for &(pid, name, start_time) in targets {
         if let Some(reason) = guard_kill(pid, name, guard.owner(pid), guard) {
@@ -217,6 +270,7 @@ fn kill_pids_batch_with_guard(
         if !verify {
             if let Some(outcome) = hook_outcome(pid, name, force)? {
                 outcomes.push((pid, Some(outcome)));
+                hooked.push(pid);
                 continue;
             }
         }
@@ -242,8 +296,17 @@ fn kill_pids_batch_with_guard(
         }
     }
 
-    if !pending.is_empty() && !verify {
-        thread::sleep(BATCH_TERM_WAIT);
+    let pending_pids: Vec<u32> = pending
+        .iter()
+        .map(|(idx, _, _, _)| outcomes[*idx].0)
+        .collect();
+    if !pending_pids.is_empty() {
+        // Real signals: poll until they exit. A wait hook replaces that poll.
+        wait_for_term_exit(&pending_pids, verify, true, report);
+    } else if !hooked.is_empty() {
+        // The kill hook already chose each outcome. Still record one wait for
+        // the whole batch so tests can tell a batch from a per-process loop.
+        wait_for_term_exit(&hooked, verify, false, report);
     }
 
     for (idx, raw, name, start_time) in pending {
@@ -285,6 +348,92 @@ fn kill_pids_batch_with_guard(
         .into_iter()
         .map(|(pid, outcome)| (pid, outcome.expect("every target has an outcome")))
         .collect())
+}
+
+/// `poll` is false when a kill hook already resolved the batch. The wait hook
+/// still runs once; the real 50 ms poll does not.
+fn wait_for_term_exit<F>(pids: &[u32], verify: bool, poll: bool, report: &mut F)
+where
+    F: FnMut(TermWaitProgress),
+{
+    if pids.is_empty() {
+        return;
+    }
+    if invoke_term_wait_hook(pids.len(), report) {
+        return;
+    }
+    if !poll || verify {
+        return;
+    }
+    poll_term_wait(pids, report);
+}
+
+/// Returns true when a test hook handled the wait.
+fn invoke_term_wait_hook<F>(pending: usize, report: &mut F) -> bool
+where
+    F: FnMut(TermWaitProgress),
+{
+    let hook = {
+        let mut slot = term_wait_slot()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        slot.take()
+    };
+    let Some(hook) = hook else {
+        return false;
+    };
+    report(TermWaitProgress {
+        alive: pending,
+        total: pending,
+        elapsed: Duration::ZERO,
+    });
+    hook(pending);
+    *term_wait_slot()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner()) = Some(hook);
+    true
+}
+
+fn poll_term_wait<F>(pids: &[u32], report: &mut F)
+where
+    F: FnMut(TermWaitProgress),
+{
+    let total = pids.len();
+    drive_term_wait(
+        BATCH_TERM_WAIT,
+        TERM_POLL_INTERVAL,
+        || pids.iter().filter(|pid| pid_alive(**pid)).count(),
+        |alive, elapsed| {
+            report(TermWaitProgress {
+                alive,
+                total,
+                elapsed,
+            });
+        },
+        thread::sleep,
+    );
+}
+
+/// Poll `alive_count` immediately and then every `interval` until it returns 0
+/// or `max_wait` elapses. `sleep` is advanced by the caller so tests can fake time.
+fn drive_term_wait(
+    max_wait: Duration,
+    interval: Duration,
+    mut alive_count: impl FnMut() -> usize,
+    mut report: impl FnMut(usize, Duration),
+    mut sleep: impl FnMut(Duration),
+) {
+    let mut elapsed = Duration::ZERO;
+    loop {
+        let alive = alive_count();
+        report(alive, elapsed);
+        if alive == 0 || elapsed >= max_wait {
+            return;
+        }
+        let slice = interval.min(max_wait.saturating_sub(elapsed));
+        sleep(slice);
+        elapsed = elapsed.saturating_add(slice);
+    }
 }
 
 enum LiveIdentity {
@@ -459,6 +608,7 @@ mod tests {
             set_kill_hook(None);
             set_process_identity_hook(None);
             set_signal_hook(None);
+            set_term_wait_hook(None);
         }
     }
 
@@ -524,6 +674,247 @@ mod tests {
         assert_eq!(results[0], (42_010, KillOutcome::Terminated));
         assert_eq!(results[1], (42_020, KillOutcome::Terminated));
         assert_eq!(results[2], (42_030, KillOutcome::StillAlive));
+    }
+
+    #[test]
+    fn kill_hook_waits_once_per_batch_not_once_per_process() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&waits);
+        set_kill_hook(Some(Box::new(|_, _, _| Ok(KillOutcome::Terminated))));
+        set_term_wait_hook(Some(Box::new(move |count| {
+            seen.lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push(count);
+        })));
+
+        let batch = [
+            (42_010, "a", 0),
+            (42_020, "b", 0),
+            (42_030, "c", 0),
+            (42_040, "d", 0),
+        ];
+        kill_pids_batch(&batch, opts(false)).unwrap();
+        assert_eq!(
+            waits
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .as_slice(),
+            &[4]
+        );
+
+        waits.lock().unwrap_or_else(|err| err.into_inner()).clear();
+        kill_pid(42_010, "a", 0, opts(false)).unwrap();
+        kill_pid(42_020, "b", 0, opts(false)).unwrap();
+        assert_eq!(
+            waits
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .as_slice(),
+            &[1, 1],
+            "each kill_pid is its own batch"
+        );
+    }
+
+    #[test]
+    fn signals_every_target_before_the_single_wait() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        let signals_hook = Arc::clone(&signals);
+        let waits = Arc::new(AtomicUsize::new(0));
+        let waits_hook = Arc::clone(&waits);
+        set_process_identity_hook(Some(Box::new(|_| node_at(1_000))));
+        set_signal_hook(Some(Box::new(move |pid, signal| {
+            signals_hook
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push((pid, signal));
+            Ok(())
+        })));
+        set_term_wait_hook(Some(Box::new(move |count| {
+            let signaled = signals.lock().unwrap_or_else(|err| err.into_inner());
+            assert_eq!(
+                signaled.len(),
+                count,
+                "the wait starts only after every SIGTERM"
+            );
+            assert!(
+                signaled
+                    .iter()
+                    .all(|(_, signal)| *signal == Signal::SIGTERM),
+                "SIGKILL must not run before the single wait: {signaled:?}"
+            );
+            waits_hook.fetch_add(1, Ordering::SeqCst);
+        })));
+
+        let results = kill_pids_batch(
+            &[
+                (42_011, "node", 1_000),
+                (42_012, "node", 1_000),
+                (42_013, "node", 1_000),
+            ],
+            opts(false),
+        )
+        .unwrap();
+        assert_eq!(waits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            results,
+            vec![
+                (42_011, KillOutcome::StillAlive),
+                (42_012, KillOutcome::StillAlive),
+                (42_013, KillOutcome::StillAlive),
+            ]
+        );
+    }
+
+    #[test]
+    fn term_wait_polls_every_50ms_and_stops_at_two_seconds() {
+        assert_eq!(TERM_POLL_INTERVAL, Duration::from_millis(50));
+        assert_eq!(BATCH_TERM_WAIT, Duration::from_secs(2));
+
+        let mut sleeps = Vec::new();
+        drive_term_wait(
+            BATCH_TERM_WAIT,
+            TERM_POLL_INTERVAL,
+            || 3,
+            |_, _| {},
+            |slice| sleeps.push(slice),
+        );
+        assert!(
+            sleeps
+                .iter()
+                .all(|slice| *slice == Duration::from_millis(50)),
+            "poll interval drifted: {sleeps:?}"
+        );
+        assert_eq!(
+            sleeps.iter().copied().sum::<Duration>(),
+            Duration::from_secs(2)
+        );
+
+        let mut partial = Vec::new();
+        drive_term_wait(
+            Duration::from_millis(120),
+            TERM_POLL_INTERVAL,
+            || 1,
+            |_, _| {},
+            |slice| partial.push(slice),
+        );
+        assert_eq!(
+            partial,
+            vec![
+                Duration::from_millis(50),
+                Duration::from_millis(50),
+                Duration::from_millis(20),
+            ]
+        );
+    }
+
+    #[test]
+    fn term_wait_returns_as_soon_as_every_target_has_exited() {
+        let mut slept = false;
+        drive_term_wait(
+            BATCH_TERM_WAIT,
+            TERM_POLL_INTERVAL,
+            || 0,
+            |_, _| {},
+            |_| slept = true,
+        );
+        assert!(!slept, "a batch that is already gone must not sleep");
+
+        let mut checks = 0;
+        let mut sleeps = Vec::new();
+        drive_term_wait(
+            BATCH_TERM_WAIT,
+            TERM_POLL_INTERVAL,
+            || {
+                checks += 1;
+                usize::from(checks < 3)
+            },
+            |_, _| {},
+            |slice| sleeps.push(slice),
+        );
+        assert_eq!(
+            sleeps,
+            vec![Duration::from_millis(50), Duration::from_millis(50)]
+        );
+        assert!(
+            sleeps.iter().copied().sum::<Duration>() < BATCH_TERM_WAIT,
+            "the wait must return before the 2 second cap"
+        );
+    }
+
+    #[test]
+    fn batch_returns_before_the_fixed_wait_when_targets_exit() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        set_kill_hook(None);
+        set_process_identity_hook(None);
+        set_signal_hook(None);
+        set_term_wait_hook(None);
+
+        let mut children = Vec::new();
+        for _ in 0..4 {
+            children.push(
+                std::process::Command::new("sleep")
+                    .arg("60")
+                    .spawn()
+                    .expect("spawn sleep"),
+            );
+        }
+        struct Reap(Vec<std::process::Child>);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                for child in &mut self.0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let mut reap = Reap(children);
+
+        let mut targets: Vec<(u32, String, u64)> = Vec::new();
+        for child in &reap.0 {
+            let pid = child.id();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let identity = loop {
+                if let Some(identity) = read_live_process(pid) {
+                    break identity;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "sleep pid {pid} never became visible"
+                );
+                thread::sleep(Duration::from_millis(10));
+            };
+            targets.push((pid, identity.name, identity.start_time));
+        }
+        let refs: Vec<(u32, &str, u64)> = targets
+            .iter()
+            .map(|(pid, name, start)| (*pid, name.as_str(), *start))
+            .collect();
+
+        let started = std::time::Instant::now();
+        let results = kill_pids_batch(&refs, opts(false)).expect("batch kill");
+        let elapsed = started.elapsed();
+        for child in &mut reap.0 {
+            let _ = child.wait();
+        }
+
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "4 processes that exit immediately took {elapsed:?}; a fixed 2s wait would be slower"
+        );
+        assert!(
+            results.iter().all(|(_, outcome)| {
+                matches!(
+                    outcome,
+                    KillOutcome::Terminated | KillOutcome::AlreadyExited
+                )
+            }),
+            "expected every sleep to exit, got {results:?}"
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod disk;
 pub mod docker;
 pub mod doctor;
 pub mod history;
+mod kill_flow;
 pub mod memory;
 pub mod name;
 pub mod port;
