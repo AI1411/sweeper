@@ -11,6 +11,7 @@ pub mod memory;
 pub mod process;
 pub mod project;
 pub mod report;
+pub mod sanitize;
 pub mod style;
 pub mod tui;
 

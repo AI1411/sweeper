@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::process::protect::is_protected;
 use crate::process::tty::has_controlling_tty;
 use crate::process::ProcessInfo;
+use crate::sanitize::sanitize_cli;
 
 /// A listener running longer than this is flagged as stale.
 pub const STALE_SERVER_SECS: u64 = 4 * 60 * 60;
@@ -747,12 +748,14 @@ pub fn format_reasons_display(c: &CleanCandidate) -> Vec<String> {
         .collect()
 }
 
-/// Truncate command line for display (default max 40 chars).
+/// Truncate a command line for CLI display (default max 40 chars) and replace
+/// terminal controls.
 pub fn format_command_snippet(command: Option<&str>) -> Option<String> {
     const MAX: usize = 40;
     command.map(|cmd| {
+        let cmd = sanitize_cli(cmd);
         if cmd.len() <= MAX {
-            cmd.to_string()
+            cmd
         } else {
             format!("{}…", cmd.chars().take(MAX).collect::<String>())
         }
@@ -939,6 +942,14 @@ mod tests {
         let s = format_command_snippet(Some(long)).unwrap();
         assert!(s.chars().count() <= 41);
         assert!(s.ends_with('…'));
+    }
+
+    #[test]
+    fn command_snippet_replaces_clear_screen() {
+        assert_eq!(
+            format_command_snippet(Some("node \u{1b}[2J server")).as_deref(),
+            Some("node ?[2J server")
+        );
     }
 
     #[test]

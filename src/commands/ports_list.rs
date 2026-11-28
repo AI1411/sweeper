@@ -1,4 +1,5 @@
 use crate::json_output::{emit_json, PortRow};
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 pub fn format_ports_table(rows: &[(u16, u32)], procs: &[crate::process::ProcessInfo]) -> String {
@@ -15,11 +16,13 @@ pub fn format_ports_table(rows: &[(u16, u32)], procs: &[crate::process::ProcessI
     let mut sorted = rows.to_vec();
     sorted.sort_by_key(|(port, _)| *port);
     for (port, pid) in sorted {
-        let name = procs
-            .iter()
-            .find(|p| p.pid == pid)
-            .map(|p| p.name.as_str())
-            .unwrap_or("?");
+        let name = sanitize_cli(
+            procs
+                .iter()
+                .find(|p| p.pid == pid)
+                .map(|p| p.name.as_str())
+                .unwrap_or("?"),
+        );
         writeln!(
             out,
             "{} {} {}",

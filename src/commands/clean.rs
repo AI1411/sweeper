@@ -17,6 +17,7 @@ use crate::memory::{
 use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 pub fn run_clean(
@@ -416,8 +417,14 @@ pub fn format_zombie_notices(notices: &[ZombieNotice]) -> String {
     )
     .unwrap();
     for z in notices {
-        writeln!(out, "  {}", z.listing_line()).unwrap();
-        writeln!(out, "    {} {}", style::dim("action:"), z.suggested_action).unwrap();
+        writeln!(out, "  {}", sanitize_cli(&z.listing_line())).unwrap();
+        writeln!(
+            out,
+            "    {} {}",
+            style::dim("action:"),
+            sanitize_cli(&z.suggested_action)
+        )
+        .unwrap();
     }
     writeln!(out).unwrap();
     out
@@ -448,7 +455,7 @@ pub fn format_candidate_block(c: &crate::clean::CleanCandidate) -> String {
         out,
         "  {} {} {} {} {} {} {} {} {}",
         style::confidence_badge(confidence),
-        style::process_name(&p.name),
+        style::process_name(sanitize_cli(&p.name)),
         style::dim("pid"),
         style::pid(p.pid),
         style::port(port_str),

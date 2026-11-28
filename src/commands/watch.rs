@@ -6,6 +6,7 @@ use serde::Serialize;
 use crate::json_output::emit_json;
 use crate::process::list::list_processes;
 use crate::process::ports::{clear_port_cache, pids_for_port};
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +171,12 @@ fn format_port_status(
     Ok(parts.join(", "))
 }
 
+fn format_listen_line(port: u16, process: Option<&str>, pid: Option<u32>) -> String {
+    let proc = process.map(sanitize_cli).unwrap_or_else(|| "?".into());
+    let pid = pid.unwrap_or(0);
+    format!("✓ :{port} listening — {proc} pid {pid}")
+}
+
 fn finish_success(opts: &WatchOptions, snapshots: Vec<PortSnapshot>) -> anyhow::Result<()> {
     if opts.json {
         let events: Vec<WatchEventJson> = snapshots
@@ -193,9 +200,7 @@ fn finish_success(opts: &WatchOptions, snapshots: Vec<PortSnapshot>) -> anyhow::
     for snap in &snapshots {
         match opts.until {
             WatchUntil::Listen => {
-                let proc = snap.process.as_deref().unwrap_or("?");
-                let pid = snap.pid.unwrap_or(0);
-                let line = format!("✓ :{} listening — {} pid {}", snap.port, proc, pid);
+                let line = format_listen_line(snap.port, snap.process.as_deref(), snap.pid);
                 if opts.quiet {
                     println!("{line}");
                 } else {
@@ -307,5 +312,16 @@ mod tests {
         assert!(first.is_none());
         let second = evaluate_ports(&[3000, 3001], WatchUntil::Listen, &resolver).unwrap();
         assert!(second.is_some());
+    }
+
+    #[test]
+    fn listen_line_replaces_clear_screen_in_the_process_name() {
+        let line = format_listen_line(3000, Some("\u{1b}[2J"), Some(9));
+        assert!(!line.contains('\u{1b}'));
+        assert!(line.contains("?[2J"));
+        assert_eq!(
+            format_listen_line(1, None, None),
+            "✓ :1 listening — ? pid 0"
+        );
     }
 }
