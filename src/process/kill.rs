@@ -331,6 +331,11 @@ enum SignalEffect {
     PermissionDenied,
 }
 
+#[cfg(test)]
+pub(crate) fn lock_kill_hooks_for_test() -> std::sync::MutexGuard<'static, ()> {
+    tests::hook_test_lock()
+}
+
 fn classify_signal(pid: u32, result: std::result::Result<(), Errno>) -> Result<SignalEffect> {
     match result {
         Ok(()) => Ok(SignalEffect::Delivered),
@@ -400,7 +405,7 @@ mod tests {
     use std::sync::{Arc, Mutex, MutexGuard};
 
     /// Hook tests share one global slot. Hold this for the whole test.
-    fn hook_test_lock() -> MutexGuard<'static, ()> {
+    pub(super) fn hook_test_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().unwrap_or_else(|err| err.into_inner())
     }
