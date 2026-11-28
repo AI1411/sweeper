@@ -820,36 +820,45 @@ mod tests {
         assert_eq!(matched_pids("zzqqxx", procs, 200), vec![300]);
     }
 
+    /// Tid of the calling thread. Linux lists each thread as its own pid.
     #[cfg(target_os = "linux")]
-    fn other_thread_ids(self_pid: u32) -> Vec<u32> {
-        let mut tids = Vec::new();
-        if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
-            for entry in entries.flatten() {
-                let Ok(tid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-                    continue;
-                };
-                if tid != self_pid {
-                    tids.push(tid);
-                }
-            }
-        }
-        tids
+    fn current_thread_id() -> u32 {
+        let path = std::fs::read_link("/proc/thread-self").expect("read /proc/thread-self");
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse().ok())
+            .expect("thread id from /proc/thread-self")
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn other_thread_ids(_self_pid: u32) -> Vec<u32> {
-        Vec::new()
+    fn current_thread_id() -> u32 {
+        std::process::id()
     }
 
     #[test]
     fn name_search_excludes_other_threads_of_this_process() {
         let self_pid = std::process::id();
+        // Hold the worker until selection finishes. Scanning /proc/self/task twice
+        // races with the test harness: a thread can exit between the two reads
+        // and then show up as a kill target.
+        let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            let _ = tid_tx.send(current_thread_id());
+            let _ = release_rx.recv();
+        });
+        let tid = tid_rx.recv().expect("worker reports its thread id");
+        #[cfg(target_os = "linux")]
+        assert_ne!(tid, self_pid, "spawned thread must have its own tid");
+
         let command = "target/debug/sw zzqqxx-thread --dry-run";
         let mut procs = vec![linked_proc(self_pid, 1, "sw", Some(command))];
-        for tid in other_thread_ids(self_pid) {
+        if tid != self_pid {
             procs.push(linked_proc(tid, self_pid, "sw", Some(command)));
         }
         let pids = matched_pids("zzqqxx-thread", procs, self_pid);
+        let _ = release_tx.send(());
+        worker.join().expect("worker thread");
         assert!(
             pids.is_empty(),
             "this process's threads must not be kill targets: {pids:?}"
