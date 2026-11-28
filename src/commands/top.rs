@@ -240,6 +240,7 @@ mod tests {
             memory_bytes: mem,
             ports: vec![],
             command: None,
+            argv: Vec::new(),
             cwd: None,
             run_time_secs: 0,
             start_time: 0,

@@ -611,13 +611,16 @@ fn launchd_ppid1_has_second_signal(p: &ProcessInfo, has_tty: &dyn Fn(u32) -> boo
 }
 
 fn executable_in_app_bundle(p: &ProcessInfo) -> bool {
-    p.command.as_deref().is_some_and(path_in_app_bundle) || path_in_app_bundle(&p.name)
+    p.argv.iter().any(|arg| path_in_app_bundle(arg))
+        || p.command.as_deref().is_some_and(path_in_app_bundle)
+        || path_in_app_bundle(&p.name)
 }
 
 fn path_in_app_bundle(path: &str) -> bool {
-    path.to_lowercase().split_whitespace().any(|token| {
-        let token = token.trim_matches(|c: char| matches!(c, '"' | '\''));
-        token.contains(".app/") || token.ends_with(".app")
+    path.split(['/', '\\']).any(|segment| {
+        let segment = segment.trim_matches(|c: char| matches!(c, '"' | '\''));
+        let lower = segment.to_ascii_lowercase();
+        lower.ends_with(".app") && lower.len() > ".app".len()
     })
 }
 
@@ -639,17 +642,17 @@ fn cwd_inside_project(p: &ProcessInfo) -> bool {
     let Some(cwd) = p.cwd.as_deref() else {
         return false;
     };
-    crate::project::infer_project(&project_probe(Some(cwd), None)).is_some()
+    crate::project::infer_project(&project_probe(Some(cwd), &[])).is_some()
 }
 
 fn command_inside_project(p: &ProcessInfo) -> bool {
-    let Some(cmd) = p.command.as_deref() else {
+    if p.argv.is_empty() {
         return false;
-    };
-    crate::project::infer_project(&project_probe(None, Some(cmd))).is_some()
+    }
+    crate::project::infer_project(&project_probe(None, &p.argv)).is_some()
 }
 
-fn project_probe(cwd: Option<&str>, command: Option<&str>) -> ProcessInfo {
+fn project_probe(cwd: Option<&str>, argv: &[String]) -> ProcessInfo {
     ProcessInfo {
         pid: 0,
         ppid: 0,
@@ -657,7 +660,12 @@ fn project_probe(cwd: Option<&str>, command: Option<&str>) -> ProcessInfo {
         cpu: 0.0,
         memory_bytes: 0,
         ports: Vec::new(),
-        command: command.map(str::to_string),
+        argv: argv.to_vec(),
+        command: if argv.is_empty() {
+            None
+        } else {
+            Some(argv.join(" "))
+        },
         cwd: cwd.map(str::to_string),
         run_time_secs: 0,
         start_time: 0,
@@ -803,6 +811,7 @@ mod tests {
             memory_bytes: 0,
             ports,
             command: command.map(str::to_string),
+            argv: Vec::new(),
             cwd: None,
             run_time_secs,
             start_time: 0,
@@ -819,6 +828,7 @@ mod tests {
             memory_bytes: 0,
             ports: vec![],
             command: None,
+            argv: Vec::new(),
             cwd: None,
             run_time_secs,
             start_time: 0,

@@ -935,6 +935,7 @@ mod tests {
             memory_bytes: 0,
             ports,
             command: None,
+            argv: Vec::new(),
             cwd: None,
             run_time_secs: 0,
             start_time: 0,
@@ -1013,6 +1014,7 @@ mod tests {
                 command: Some(
                     "/System/Library/PrivateFrameworks/AVKit.framework/Versions/A/AVKit".into(),
                 ),
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -1078,6 +1080,7 @@ mod tests {
             memory_bytes: 0,
             ports: vec![3000],
             command: Some("./node_modules/.bin/vite".into()),
+            argv: Vec::new(),
             cwd: None,
             run_time_secs: 0,
             start_time: 0,
@@ -1157,6 +1160,7 @@ mod tests {
             memory_bytes: 421 * 1024 * 1024,
             ports: vec![3000],
             command: Some("node ./next dev".into()),
+            argv: Vec::new(),
             cwd: Some("/Users/dev/my-app".into()),
             run_time_secs: 8040,
             start_time: 0,
@@ -1182,6 +1186,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -1195,6 +1200,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![3000],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -1213,21 +1219,24 @@ mod tests {
         app.toggle_detail();
         assert!(!app.show_detail);
     }
+    fn marked_project(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), "{}\n").unwrap();
+        (tmp, dir)
+    }
+
+    fn proc_in(pid: u32, name: &str, ports: Vec<u16>, cwd: &std::path::Path) -> ProcessInfo {
+        let mut proc = proc(pid, name, ports);
+        proc.cwd = Some(cwd.to_string_lossy().into_owned());
+        proc
+    }
+
     #[test]
     fn project_view_toggle() {
-        let mut app = App::with_processes(vec![ProcessInfo {
-            pid: 1,
-            ppid: 1,
-            name: "node".into(),
-            cpu: 0.0,
-            memory_bytes: 0,
-            ports: vec![],
-            command: None,
-            cwd: Some("/Users/me/my-app".into()),
-            run_time_secs: 0,
-            start_time: 0,
-            is_zombie: false,
-        }]);
+        let (_tmp, dir) = marked_project("my-app");
+        let mut app = App::with_processes(vec![proc_in(1, "node", vec![], &dir)]);
         app.toggle_project_view();
         assert_eq!(app.view_mode, ViewMode::Projects);
         assert!(!app.project_groups.is_empty());
@@ -1235,33 +1244,10 @@ mod tests {
 
     #[test]
     fn project_expand_lists_members() {
+        let (_tmp, dir) = marked_project("my-app");
         let mut app = App::with_processes(vec![
-            ProcessInfo {
-                pid: 1,
-                ppid: 1,
-                name: "node".into(),
-                cpu: 0.0,
-                memory_bytes: 0,
-                ports: vec![3000],
-                command: None,
-                cwd: Some("/Users/me/my-app".into()),
-                run_time_secs: 0,
-                start_time: 0,
-                is_zombie: false,
-            },
-            ProcessInfo {
-                pid: 2,
-                ppid: 1,
-                name: "vite".into(),
-                cpu: 0.0,
-                memory_bytes: 0,
-                ports: vec![],
-                command: None,
-                cwd: Some("/Users/me/my-app".into()),
-                run_time_secs: 0,
-                start_time: 0,
-                is_zombie: false,
-            },
+            proc_in(1, "node", vec![3000], &dir),
+            proc_in(2, "vite", vec![], &dir),
         ]);
         app.toggle_project_view();
         app.toggle_project_expand();
@@ -1270,19 +1256,8 @@ mod tests {
 
     #[test]
     fn project_kill_preview_whole_group() {
-        let mut app = App::with_processes(vec![ProcessInfo {
-            pid: 1,
-            ppid: 1,
-            name: "node".into(),
-            cpu: 0.0,
-            memory_bytes: 0,
-            ports: vec![],
-            command: None,
-            cwd: Some("/Users/me/my-app".into()),
-            run_time_secs: 0,
-            start_time: 0,
-            is_zombie: false,
-        }]);
+        let (_tmp, dir) = marked_project("my-app");
+        let mut app = App::with_processes(vec![proc_in(1, "node", vec![], &dir)]);
         app.toggle_project_view();
         let preview = app.format_kill_preview(false);
         assert!(preview.contains("project"));
@@ -1300,6 +1275,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -1313,6 +1289,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![3000],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -1326,6 +1303,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,

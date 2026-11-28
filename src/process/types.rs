@@ -6,6 +6,12 @@ pub struct ProcessInfo {
     pub cpu: f32,
     pub memory_bytes: u64,
     pub ports: Vec<u16>,
+    /// Full argv from the kernel. Empty when it was not exposed.
+    ///
+    /// Project inference reads these elements directly so a path that contains
+    /// spaces stays one argument.
+    pub argv: Vec<String>,
+    /// `argv` joined with spaces for display and substring search.
     pub command: Option<String>,
     pub cwd: Option<String>,
     /// Process uptime in seconds (from sysinfo snapshot).

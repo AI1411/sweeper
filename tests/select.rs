@@ -12,6 +12,7 @@ fn proc(pid: u32, name: &str, ports: Vec<u16>, cwd: Option<&str>) -> ProcessInfo
         memory_bytes: 184 * 1024 * 1024,
         ports,
         command: None,
+        argv: Vec::new(),
         cwd: cwd.map(str::to_string),
         run_time_secs: 60,
         start_time: 0,
@@ -86,6 +87,7 @@ fn parse_invalid() {
 fn proc_with_cmd(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
     ProcessInfo {
         command: command.map(str::to_string),
+        argv: Vec::new(),
         ..proc(pid, name, vec![], None)
     }
 }
@@ -130,7 +132,11 @@ fn name_match_table_omits_match_column_without_command_hits() {
 #[test]
 fn identity_row_includes_port_and_project() {
     std::env::set_var("NO_COLOR", "1");
-    let p = proc(4812, "node", vec![3000], Some("/Users/dev/my-app"));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("my-app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("package.json"), "{}\n").unwrap();
+    let p = proc(4812, "node", vec![3000], Some(app.to_str().unwrap()));
     let row = format_process_row(1, &p);
     assert!(row.contains("4812"), "{row}");
     assert!(row.contains("node"), "{row}");

@@ -22,6 +22,7 @@ fn proc(
         memory_bytes: 0,
         ports,
         command: command.map(str::to_string),
+        argv: Vec::new(),
         cwd: None,
         run_time_secs,
         start_time: 0,
@@ -38,6 +39,7 @@ fn zombie(pid: u32, ppid: u32, name: &str, run_time_secs: u64) -> ProcessInfo {
         memory_bytes: 0,
         ports: vec![],
         command: None,
+        argv: Vec::new(),
         cwd: None,
         run_time_secs,
         start_time: 0,
@@ -475,9 +477,13 @@ fn launchd_ppid1_name_hint_alone_is_not_a_leftover() {
 
 #[test]
 fn launchd_detached_project_cwd_is_orphan_at_low_confidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("my-app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("package.json"), "{}\n").unwrap();
     let procs = vec![with_cwd(
         proc(7703, 1, "node", 0.0, 3600, vec![], None),
-        "/Users/dev/my-app",
+        app.to_str().unwrap(),
     )];
     let detached = launchd(&procs, &[], false);
     assert_eq!(detached.len(), 1);

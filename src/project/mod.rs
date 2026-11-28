@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::process::ProcessInfo;
 
@@ -46,28 +46,34 @@ pub fn summarize_group(group: &ProjectGroup) -> ProjectSummary {
     }
 }
 
-/// Infer (project_name, project_path) from cwd or command line.
+/// Infer (project_name, project_path) from cwd or argv.
 pub fn infer_project(proc: &ProcessInfo) -> Option<(String, String)> {
+    infer_project_with_home(proc, home_dir().as_deref())
+}
+
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn infer_project_with_home(proc: &ProcessInfo, home: Option<&Path>) -> Option<(String, String)> {
     if let Some(cwd) = proc.cwd.as_deref() {
-        if let Some(ws) = infer_workspace_package(cwd) {
-            return Some((
-                ws.display_name,
-                ws.package_path.to_string_lossy().into_owned(),
-            ));
-        }
-        if let Some(pair) = from_path(cwd) {
+        if let Some(pair) = infer_from_cwd(cwd, home) {
             return Some(pair);
         }
     }
-    if let Some(cmd) = proc.command.as_deref() {
-        return from_command(cmd);
-    }
-    None
+    infer_from_argv(&proc.argv, proc.cwd.as_deref(), home)
 }
 
 pub fn infer_project_metadata(proc: &ProcessInfo) -> ProjectMetadata {
     let mut meta = ProjectMetadata::default();
+    let home = home_dir();
     if let Some(cwd) = proc.cwd.as_deref() {
+        let path = Path::new(cwd);
+        if cwd_tree_blocked(path, home.as_deref()) || is_inside_app_bundle(path) {
+            return meta;
+        }
         if let Some(ws) = infer_workspace_package(cwd) {
             meta.workspace_root = Some(ws.workspace_root.to_string_lossy().into_owned());
             meta.package_name = ws.package_name;
@@ -83,44 +89,201 @@ pub struct ProjectMetadata {
     pub session_label: Option<String>,
 }
 
-fn from_path(path: &str) -> Option<(String, String)> {
-    if path.is_empty() || is_systemish_path(path) {
+const PROJECT_MARKERS: &[&str] = &[
+    ".git",
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "go.mod",
+];
+
+const SKIP_DIR_NAMES: &[&str] = &[
+    "tmp",
+    "temp",
+    "home",
+    "Users",
+    "var",
+    "private",
+    "proc",
+    "bin",
+    "sbin",
+    "lib",
+    "lib64",
+    "libexec",
+    "etc",
+    "opt",
+    "run",
+    "dev",
+    "node_modules",
+    "target",
+];
+
+fn infer_from_cwd(cwd: &str, home: Option<&Path>) -> Option<(String, String)> {
+    if cwd.is_empty() {
         return None;
     }
-    let p = Path::new(path);
-    let name = p.file_name()?.to_string_lossy();
-    if name.is_empty() || name == "/" {
+    let path = Path::new(cwd);
+    if cwd_tree_blocked(path, home) {
         return None;
     }
-    let skip = [
-        "tmp",
-        "temp",
-        "home",
-        "Users",
-        "var",
-        "private",
-        "proc",
-        "bin",
-        "sbin",
-        "lib",
-        "lib64",
-        "libexec",
-        "etc",
-        "opt",
-        "run",
-        "dev",
-        "node_modules",
-        "target",
-    ];
-    if skip.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+    if !is_inside_app_bundle(path) {
+        if let Some(ws) = infer_workspace_package(cwd) {
+            if !cwd_tree_blocked(&ws.package_path, home) && !is_inside_app_bundle(&ws.package_path)
+            {
+                return Some((
+                    ws.display_name,
+                    ws.package_path.to_string_lossy().into_owned(),
+                ));
+            }
+        }
+    }
+    project_from_path(path, home)
+}
+
+fn infer_from_argv(
+    argv: &[String],
+    cwd: Option<&str>,
+    home: Option<&Path>,
+) -> Option<(String, String)> {
+    let cwd_path = cwd.map(Path::new);
+    for arg in argv {
+        let Some(path) = argv_path(arg, cwd_path) else {
+            continue;
+        };
+        if cwd_tree_blocked(&path, home) {
+            continue;
+        }
+        if let Some(pair) = project_from_path(&path, home) {
+            return Some(pair);
+        }
+    }
+    None
+}
+
+fn argv_path(arg: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    if !looks_like_path(arg) {
         return None;
     }
-    Some((name.into_owned(), path.to_string()))
+    let path = Path::new(arg);
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        cwd.map(|dir| dir.join(path))
+    }
+}
+
+fn looks_like_path(arg: &str) -> bool {
+    arg.starts_with('/') || arg.starts_with('.') || arg.contains('/')
+}
+
+/// A directory is a project when it, or an ancestor strictly below `home`,
+/// contains a project marker. `~/Library`, `/Applications`, and `.app` bundles
+/// are never project roots.
+fn project_from_path(start: &Path, home: Option<&Path>) -> Option<(String, String)> {
+    if path_text(start).is_some_and(is_systemish_path) {
+        return None;
+    }
+    let mut cur = start.to_path_buf();
+    if cur.is_file() && !cur.pop() {
+        return None;
+    }
+    loop {
+        if is_home_dir(&cur, home) || is_fs_root(&cur) {
+            return None;
+        }
+        if acceptable_project_root(&cur, home) && has_project_marker(&cur) {
+            let name = cur.file_name()?.to_string_lossy().into_owned();
+            if !name.is_empty() && !is_skip_name(&name) {
+                return Some((name, path_text(&cur)?.to_string()));
+            }
+        }
+        let child = cur.clone();
+        if !cur.pop() || !ancestor_allowed(&cur, &child, home) {
+            return None;
+        }
+    }
+}
+
+fn acceptable_project_root(path: &Path, home: Option<&Path>) -> bool {
+    !cwd_tree_blocked(path, home) && !is_inside_app_bundle(path)
+}
+
+fn ancestor_allowed(parent: &Path, child: &Path, home: Option<&Path>) -> bool {
+    if is_fs_root(parent) || parent.as_os_str().is_empty() {
+        return false;
+    }
+    if path_text(parent).is_some_and(is_systemish_path) {
+        return false;
+    }
+    if let Some(home) = home {
+        if parent == home || (child.starts_with(home) && !parent.starts_with(home)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn cwd_tree_blocked(path: &Path, home: Option<&Path>) -> bool {
+    path_text(path).is_some_and(is_systemish_path)
+        || is_under_applications(path)
+        || is_under_user_library(path, home)
+}
+
+fn is_home_dir(path: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|home| path == home)
+}
+
+fn is_fs_root(path: &Path) -> bool {
+    path == Path::new("/") || path.as_os_str().is_empty()
+}
+
+fn has_project_marker(dir: &Path) -> bool {
+    PROJECT_MARKERS.iter().any(|name| {
+        let marker = dir.join(name);
+        if *name == ".git" {
+            marker.exists()
+        } else {
+            marker.is_file()
+        }
+    })
+}
+
+fn is_skip_name(name: &str) -> bool {
+    SKIP_DIR_NAMES
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
+}
+
+fn is_under_applications(path: &Path) -> bool {
+    match path_text(path) {
+        Some(path) => path == "/Applications" || path.starts_with("/Applications/"),
+        None => false,
+    }
+}
+
+fn is_under_user_library(path: &Path, home: Option<&Path>) -> bool {
+    let Some(home) = home else {
+        return false;
+    };
+    let library = home.join("Library");
+    path == library || path.starts_with(&library)
+}
+
+fn is_inside_app_bundle(path: &Path) -> bool {
+    path.components().any(|component| {
+        let name = component.as_os_str().to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        lower.ends_with(".app") && lower.len() > ".app".len()
+    })
+}
+
+fn path_text(path: &Path) -> Option<&str> {
+    path.to_str()
 }
 
 fn is_systemish_path(path: &str) -> bool {
     // macOS per-user temp lives under /var/folders; TempDir and tools use it.
-    // Treat it as user space so project inference still works in tests and temp cwds.
+    // Treat it as user space so a temp directory with a project marker still infers.
     if path.starts_with("/var/folders/") {
         return false;
     }
@@ -147,53 +310,24 @@ fn is_systemish_path(path: &str) -> bool {
         "/home/ubuntu/.cursor-server",
         "/home/ubuntu/.cursor",
     ];
-    prefixes
-        .iter()
-        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+    prefixes.iter().any(|prefix| has_path_prefix(path, prefix))
 }
 
-fn from_command(cmd: &str) -> Option<(String, String)> {
-    // Prefer path segments before node_modules / target / .next
-    for token in cmd.split_whitespace() {
-        if !token.starts_with('/') && !token.starts_with('.') {
-            continue;
-        }
-        let path = Path::new(token);
-        let mut cur = path.to_path_buf();
-        // Walk up looking for a project-ish directory
-        while let Some(parent) = cur.parent() {
-            let file = cur.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if matches!(
-                file,
-                "node_modules" | "target" | ".next" | "dist" | "build" | ".git"
-            ) {
-                if let Some(proj) = parent.to_str() {
-                    return from_path(proj);
-                }
-            }
-            if parent == Path::new("/") || parent.as_os_str().is_empty() {
-                break;
-            }
-            cur = parent.to_path_buf();
-        }
-        // Fall back: parent of the binary/script if nested deeply
-        if let Some(parent) = path.parent().and_then(|p| p.to_str()) {
-            if parent.contains('/') {
-                if let Some(pair) = from_path(parent) {
-                    return Some(pair);
-                }
-            }
-        }
-    }
-    None
+fn has_path_prefix(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 pub fn group_projects(procs: &[ProcessInfo]) -> Vec<ProjectGroup> {
+    group_projects_with_home(procs, home_dir().as_deref())
+}
+
+fn group_projects_with_home(procs: &[ProcessInfo], home: Option<&Path>) -> Vec<ProjectGroup> {
     let by_pid: std::collections::HashMap<u32, &ProcessInfo> =
         procs.iter().map(|p| (p.pid, p)).collect();
     let mut map: BTreeMap<String, ProjectGroup> = BTreeMap::new();
     for p in procs {
-        let Some((name, path)) = infer_project(p) else {
+        let Some((name, path)) = infer_project_with_home(p, home) else {
             continue;
         };
         let meta = infer_project_metadata(p);
@@ -258,6 +392,7 @@ mod tests {
             memory_bytes: 10 * 1024 * 1024,
             ports: vec![],
             command: command.map(str::to_string),
+            argv: Vec::new(),
             cwd: cwd.map(str::to_string),
             run_time_secs: 0,
             start_time: 0,
@@ -265,33 +400,43 @@ mod tests {
         }
     }
 
-    #[test]
-    fn infers_from_cwd() {
-        let p = proc(1, "node", Some("/Users/me/dev/my-app"), None);
-        let (name, path) = infer_project(&p).unwrap();
-        assert_eq!(name, "my-app");
-        assert_eq!(path, "/Users/me/dev/my-app");
+    fn marked_dir(parent: &Path, name: &str) -> std::path::PathBuf {
+        let dir = parent.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), "{}\n").unwrap();
+        dir
     }
 
     #[test]
-    fn infers_from_node_modules_command() {
-        let p = proc(
-            2,
-            "node",
-            None,
-            Some("/Users/me/dev/web/node_modules/.bin/vite"),
-        );
+    fn infers_from_cwd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = marked_dir(tmp.path(), "my-app");
+        let p = proc(1, "node", Some(app.to_str().unwrap()), None);
+        let (name, path) = infer_project(&p).unwrap();
+        assert_eq!(name, "my-app");
+        assert_eq!(path, app.to_string_lossy());
+    }
+
+    #[test]
+    fn infers_from_node_modules_argv() {
+        let tmp = tempfile::tempdir().unwrap();
+        let web = marked_dir(tmp.path(), "web");
+        let bin = web.join("node_modules/.bin/vite");
+        let p = proc_argv(2, None, &[bin.to_str().unwrap()]);
         let (name, path) = infer_project(&p).unwrap();
         assert_eq!(name, "web");
-        assert_eq!(path, "/Users/me/dev/web");
+        assert_eq!(path, web.to_string_lossy());
     }
 
     #[test]
     fn groups_by_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a_dir = marked_dir(tmp.path(), "proj-a");
+        let b_dir = marked_dir(tmp.path(), "proj-b");
         let procs = vec![
-            proc(1, "node", Some("/Users/me/proj-a"), None),
-            proc(2, "vite", Some("/Users/me/proj-a"), None),
-            proc(3, "node", Some("/Users/me/proj-b"), None),
+            proc(1, "node", Some(a_dir.to_str().unwrap()), None),
+            proc(2, "vite", Some(a_dir.to_str().unwrap()), None),
+            proc(3, "node", Some(b_dir.to_str().unwrap()), None),
         ];
         let groups = group_projects(&procs);
         assert_eq!(groups.len(), 2);
@@ -312,23 +457,34 @@ mod tests {
     }
 
     #[test]
-    fn allows_macos_var_folders_temp_cwd() {
-        let p = proc(
+    fn allows_macos_var_folders_temp_cwd_with_marker() {
+        assert!(!is_systemish_path(
+            "/var/folders/xx/yyyy/T/sweeper-proj-abc/my-app"
+        ));
+        let bare = proc(
             1,
             "node",
             Some("/var/folders/xx/yyyy/T/sweeper-proj-abc/my-app"),
             None,
         );
+        assert!(infer_project(&bare).is_none());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = marked_dir(tmp.path(), "my-app");
+        let p = proc(2, "node", Some(app.to_str().unwrap()), None);
         let (name, path) = infer_project(&p).unwrap();
         assert_eq!(name, "my-app");
-        assert_eq!(path, "/var/folders/xx/yyyy/T/sweeper-proj-abc/my-app");
+        assert_eq!(path, app.to_string_lossy());
     }
 
     #[test]
     fn find_by_name_substring() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mine = marked_dir(tmp.path(), "my-app");
+        let other = marked_dir(tmp.path(), "other");
         let procs = vec![
-            proc(1, "node", Some("/Users/me/my-app"), None),
-            proc(2, "node", Some("/Users/me/other"), None),
+            proc(1, "node", Some(mine.to_str().unwrap()), None),
+            proc(2, "node", Some(other.to_str().unwrap()), None),
         ];
         let groups = group_projects(&procs);
         let hits = find_projects_by_name(&groups, "my-app");
@@ -358,5 +514,134 @@ mod tests {
         assert_eq!(s.process_count, 2);
         assert_eq!(s.memory_bytes, 300);
         assert_eq!(s.ports, vec![3000]);
+    }
+
+    fn proc_argv(pid: u32, cwd: Option<&str>, argv: &[&str]) -> ProcessInfo {
+        let argv: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
+        let command = if argv.is_empty() {
+            None
+        } else {
+            Some(argv.join(" "))
+        };
+        ProcessInfo {
+            pid,
+            ppid: 1,
+            name: "node".into(),
+            cpu: 0.0,
+            memory_bytes: 10 * 1024 * 1024,
+            ports: vec![],
+            command,
+            argv,
+            cwd: cwd.map(str::to_string),
+            run_time_secs: 0,
+            start_time: 0,
+            is_zombie: false,
+        }
+    }
+
+    /// Paths with spaces stay one argv element, and a container `Data` directory
+    /// is not a project even when a marker file was dropped inside it.
+    #[test]
+    fn fixture_spaced_argv_is_project_and_container_data_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("Users").join("me");
+        let project = home.join("dev").join("Some App");
+        std::fs::create_dir_all(project.join("node_modules/.bin")).unwrap();
+        std::fs::write(project.join("package.json"), "{}\n").unwrap();
+        let bin = project.join("node_modules/.bin/vite");
+        let spaced = proc_argv(1, None, &[bin.to_str().unwrap()]);
+
+        let data = home.join("Library/Containers/com.example.mail/Data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("package.json"), "{}\n").unwrap();
+        let junk = proc_argv(2, data.to_str(), &[]);
+
+        let apps = proc_argv(
+            3,
+            None,
+            &["/Applications/Some App.app/Contents/MacOS/Some App"],
+        );
+        let frameworks = proc_argv(
+            4,
+            Some("/Applications/Some App.app/Contents/Frameworks"),
+            &[],
+        );
+
+        let home_ref = home.as_path();
+        let (name, path) = infer_project_with_home(&spaced, Some(home_ref)).unwrap();
+        assert_eq!(name, "Some App");
+        assert_eq!(path, project.to_string_lossy());
+        assert!(infer_project_with_home(&junk, Some(home_ref)).is_none());
+        assert!(infer_project_with_home(&apps, Some(home_ref)).is_none());
+        assert!(infer_project_with_home(&frameworks, Some(home_ref)).is_none());
+
+        let groups = group_projects_with_home(&[spaced, junk, apps, frameworks], Some(home_ref));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Some App");
+        assert_eq!(groups[0].path, project.to_string_lossy());
+    }
+
+    #[test]
+    fn project_requires_marker_in_dir_or_ancestor_below_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("Users").join("me");
+        let project = home.join("dev").join("my-app");
+        let nested = project.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"my-app\"\n").unwrap();
+        std::fs::write(home.join("package.json"), "{}\n").unwrap();
+        std::fs::write(home.parent().unwrap().join("go.mod"), "module above\n").unwrap();
+
+        let nested_proc = proc_argv(1, nested.to_str(), &[]);
+        let (name, path) = infer_project_with_home(&nested_proc, Some(home.as_path())).unwrap();
+        assert_eq!(name, "my-app");
+        assert_eq!(path, project.to_string_lossy());
+
+        let loose = home.join("scratch");
+        std::fs::create_dir_all(&loose).unwrap();
+        let loose_proc = proc_argv(2, loose.to_str(), &[]);
+        assert!(infer_project_with_home(&loose_proc, Some(home.as_path())).is_none());
+
+        let home_proc = proc_argv(3, home.to_str(), &[]);
+        assert!(infer_project_with_home(&home_proc, Some(home.as_path())).is_none());
+    }
+
+    #[test]
+    fn each_project_marker_defines_a_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let markers = [
+            (".git", "git-app"),
+            ("package.json", "node-app"),
+            ("Cargo.toml", "rust-app"),
+            ("pyproject.toml", "py-app"),
+            ("go.mod", "go-app"),
+        ];
+        for (marker, name) in markers {
+            let dir = home.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let marker_path = dir.join(marker);
+            if marker == ".git" {
+                std::fs::create_dir(&marker_path).unwrap();
+            } else {
+                std::fs::write(&marker_path, "{}\n").unwrap();
+            }
+            let proc = proc_argv(1, dir.to_str(), &[]);
+            let (got_name, got_path) =
+                infer_project_with_home(&proc, Some(home.as_path())).unwrap();
+            assert_eq!(got_name, name);
+            assert_eq!(got_path, dir.to_string_lossy());
+        }
+    }
+
+    #[test]
+    fn app_bundle_with_marker_is_not_a_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("Users").join("me");
+        let macos = home.join("dev/Some App.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(macos.join("package.json"), "{}\n").unwrap();
+        let proc = proc_argv(1, macos.to_str(), &[]);
+        assert!(infer_project_with_home(&proc, Some(home.as_path())).is_none());
     }
 }

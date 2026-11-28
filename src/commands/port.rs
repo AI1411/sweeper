@@ -28,6 +28,7 @@ fn target_as_process(t: &PortTarget) -> ProcessInfo {
         memory_bytes: 0,
         ports: t.ports.clone(),
         command: None,
+        argv: Vec::new(),
         cwd: None,
         run_time_secs: 0,
         start_time: 0,
