@@ -282,6 +282,11 @@ fn path_text(path: &Path) -> Option<&str> {
 }
 
 fn is_systemish_path(path: &str, home: Option<&Path>) -> bool {
+    // A tool directory under home stays excluded even when that home is a
+    // macOS temp dir (`/var/folders/...`), which the next check treats as user space.
+    if is_under_hidden_home_dir(path, home) {
+        return true;
+    }
     // macOS per-user temp lives under /var/folders; TempDir and tools use it.
     // Treat it as user space so a temp directory with a project marker still infers.
     if path.starts_with("/var/folders/") {
@@ -294,7 +299,6 @@ fn is_systemish_path(path: &str, home: Option<&Path>) -> bool {
         "/etc", "/snap", "/boot", "/sys", "/srv", "/mnt", "/media", "/root", "/opt",
     ];
     prefixes.iter().any(|prefix| has_path_prefix(path, prefix))
-        || is_under_hidden_home_dir(path, home)
 }
 
 /// A hidden directory directly under the home directory is a tool or config
@@ -481,6 +485,15 @@ mod tests {
         assert!(!is_systemish_path(
             "/home/someone/dev/my-app",
             Some(other_home)
+        ));
+        let temp_home = Path::new("/var/folders/xx/yyyy/T/home/me");
+        assert!(is_systemish_path(
+            "/var/folders/xx/yyyy/T/home/me/.cursor-server/bin",
+            Some(temp_home)
+        ));
+        assert!(!is_systemish_path(
+            "/var/folders/xx/yyyy/T/home/me/dev/my-app",
+            Some(temp_home)
         ));
     }
 
