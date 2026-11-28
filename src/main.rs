@@ -8,6 +8,12 @@ use sweeper::memory::MemorySort;
 use sweeper::tui;
 
 fn main() -> anyhow::Result<()> {
+    // Rust ignores SIGPIPE, so a closed pipe surfaces as EPIPE and `println!`
+    // panics (`sw top | head`). Restore the default disposition so the process
+    // ends on SIGPIPE with an empty stderr, like other Unix tools.
+    #[cfg(unix)]
+    reset_sigpipe();
+
     let cli = Cli::parse();
     if cli.json {
         json_output::prepare_json_mode();
@@ -84,4 +90,16 @@ fn main() -> anyhow::Result<()> {
         Target::Tui => tui::run(allow_other_users)?,
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn reset_sigpipe() {
+    use nix::sys::signal::{signal, SigHandler, Signal};
+
+    // SAFETY: the runtime installs `SIG_IGN` for SIGPIPE before `main`.
+    // `SigDfl` is the kernel's terminate action, not a custom handler, and
+    // `signal` returns that previous `SIG_IGN` disposition without calling it.
+    unsafe {
+        let _ = signal(Signal::SIGPIPE, SigHandler::SigDfl);
+    }
 }
