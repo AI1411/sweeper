@@ -183,6 +183,87 @@ fn clean_view_is_accessible_from_processes() {
 }
 
 #[test]
+fn ctrl_c_quits_from_every_mode() {
+    let mut app = App::with_processes(vec![proc(1, "node", vec![])]);
+    assert!(handle_test_key(&mut app, ctrl('c')));
+    assert!(app.should_quit);
+    assert!(!app.in_clean_list());
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![])]);
+    let upper = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::CONTROL);
+    assert!(handle_test_key(&mut app, upper));
+    assert!(app.should_quit);
+    assert!(!app.in_clean_list());
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![])]);
+    handle_test_key(&mut app, press(KeyCode::Char('/')));
+    handle_test_key(&mut app, press(KeyCode::Char('n')));
+    assert_eq!(app.query, "n");
+    assert!(handle_test_key(&mut app, ctrl('c')));
+    assert!(app.should_quit);
+    assert_eq!(app.query, "n");
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![])]);
+    handle_test_key(&mut app, press(KeyCode::Char('?')));
+    assert!(app.show_help_overlay);
+    assert!(handle_test_key(&mut app, ctrl('c')));
+    assert!(app.should_quit);
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![3000])]);
+    handle_test_key(&mut app, press(KeyCode::Char('k')));
+    assert!(app.is_confirming_kill());
+    assert!(sweeper::tui::handle_key_event(&mut app, ctrl('c')));
+    assert!(app.should_quit);
+    assert!(app.is_confirming_kill());
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![])]);
+    app.resource_snapshot.available = true;
+    app.resource_snapshot.memory_reclaimable = Some(4096);
+    app.request_reclaim_confirm();
+    assert!(app.is_confirming_reclaim());
+    assert!(sweeper::tui::handle_key_event(&mut app, ctrl('c')));
+    assert!(app.should_quit);
+    assert!(app.is_confirming_reclaim());
+}
+
+#[test]
+fn unbound_control_combinations_do_nothing() {
+    let mut app = App::with_processes(vec![proc(1, "node", vec![3000]), proc(2, "bash", vec![])]);
+    assert!(!handle_test_key(&mut app, ctrl('p')));
+    assert!(!app.ports_only);
+    assert!(!app.should_quit);
+
+    assert!(!handle_test_key(&mut app, ctrl('x')));
+    assert!(!app.searching);
+    assert!(app.query.is_empty());
+
+    assert!(!handle_test_key(&mut app, ctrl('q')));
+    assert!(!app.should_quit);
+
+    assert!(!handle_test_key(&mut app, ctrl('k')));
+    assert!(!app.is_confirming_kill());
+
+    assert!(!handle_test_key(&mut app, ctrl('r')));
+    assert!(!app.searching);
+    assert!(app.query.is_empty());
+
+    handle_test_key(&mut app, press(KeyCode::Char('/')));
+    assert!(app.searching);
+    assert!(!handle_test_key(&mut app, ctrl('n')));
+    assert!(app.searching);
+    assert!(app.query.is_empty());
+    assert!(!app.should_quit);
+
+    let mut app = App::with_processes(vec![proc(1, "node", vec![3000])]);
+    handle_test_key(&mut app, press(KeyCode::Char('k')));
+    assert!(app.is_confirming_kill());
+    assert!(!sweeper::tui::handle_key_event(&mut app, ctrl('y')));
+    assert!(app.is_confirming_kill());
+    assert!(!app.should_quit);
+    assert!(!app.searching);
+}
+
+#[test]
 fn draw_smoke_test_backend_layout() {
     let mut app = App::with_processes(vec![
         proc(1, "node", vec![3000]),

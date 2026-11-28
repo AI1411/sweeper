@@ -288,6 +288,11 @@ fn handle_key<B: Backend>(
     if key.kind != KeyEventKind::Press {
         return Ok(false);
     }
+    // Control chords never fall through to the plain letter bindings. Ctrl+C quits
+    // from every mode, including the confirm prompts handled below.
+    if let Some(quit) = handle_control_key(app, key) {
+        return Ok(quit);
+    }
     if app.kill_in_progress {
         if matches!(key.code, KeyCode::Char('q')) {
             app.should_quit = true;
@@ -337,6 +342,29 @@ fn handle_key<B: Backend>(
     Ok(handle_key_event(app, key))
 }
 
+/// `Some(quit)` when `key` carries Control and has been consumed.
+/// Bound chords are Ctrl+C (quit) and Ctrl+U / Ctrl+D (page). Anything else is a no-op.
+fn handle_control_key(app: &mut App, key: KeyEvent) -> Option<bool> {
+    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('c') | KeyCode::Char('C') => {
+            app.should_quit = true;
+            Some(true)
+        }
+        KeyCode::Char('u') | KeyCode::Char('U') => {
+            app.move_page_up(app.viewport_rows);
+            Some(false)
+        }
+        KeyCode::Char('d') | KeyCode::Char('D') => {
+            app.move_page_down(app.viewport_rows);
+            Some(false)
+        }
+        _ => Some(false),
+    }
+}
+
 fn is_kill_preview_key(key: KeyEvent) -> bool {
     if key.kind != KeyEventKind::Press {
         return false;
@@ -360,6 +388,9 @@ fn kill_preview_flags(key: KeyEvent) -> (bool, bool) {
 pub fn handle_key_event(app: &mut App, key: KeyEvent) -> bool {
     if key.kind != KeyEventKind::Press {
         return false;
+    }
+    if let Some(quit) = handle_control_key(app, key) {
+        return quit;
     }
     let code = key.code;
 
@@ -392,20 +423,6 @@ pub fn handle_key_event(app: &mut App, key: KeyEvent) -> bool {
             _ => {}
         }
         return false;
-    }
-
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
-        match code {
-            KeyCode::Char('u') | KeyCode::Char('U') => {
-                app.move_page_up(app.viewport_rows);
-                return false;
-            }
-            KeyCode::Char('d') | KeyCode::Char('D') => {
-                app.move_page_down(app.viewport_rows);
-                return false;
-            }
-            _ => {}
-        }
     }
 
     match code {
@@ -785,6 +802,83 @@ mod tests {
 
     fn press(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn ctrl_key(code: char) -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char(code), KeyModifiers::CONTROL))
+    }
+
+    fn run_script(app: &mut App, keys: Vec<Event>) -> anyhow::Result<()> {
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut events = ScriptedEvents {
+            events: VecDeque::from(keys),
+            idle_polls: 0,
+            release_wait: None,
+            saw_progress: false,
+        };
+        run_event_loop(&mut terminal, app, &rx, &tx, &mut events)
+    }
+
+    #[test]
+    fn ctrl_c_on_confirm_quits_and_restores_the_terminal() {
+        let restored = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&restored);
+        let mut app = App::with_processes(vec![fixture_proc()]);
+        {
+            let _guard = TerminalGuard::with_restore(move || flag.store(true, Ordering::SeqCst));
+            let result = run_script(&mut app, vec![press(KeyCode::Char('k')), ctrl_key('c')]);
+            assert!(result.is_ok(), "event loop failed: {result:?}");
+            assert!(app.should_quit);
+            assert!(
+                app.is_confirming_kill(),
+                "Ctrl+C should quit without answering the kill prompt"
+            );
+            assert!(
+                !restored.load(Ordering::SeqCst),
+                "terminal restore runs when the session guard drops"
+            );
+        }
+        assert!(
+            restored.load(Ordering::SeqCst),
+            "leaving the event loop should restore the terminal"
+        );
+
+        let restored = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&restored);
+        let mut app = App::with_processes(vec![fixture_proc()]);
+        app.confirming_reclaim = true;
+        {
+            let _guard = TerminalGuard::with_restore(move || flag.store(true, Ordering::SeqCst));
+            let result = run_script(&mut app, vec![ctrl_key('c')]);
+            assert!(result.is_ok(), "event loop failed: {result:?}");
+            assert!(app.should_quit);
+            assert!(
+                app.is_confirming_reclaim(),
+                "Ctrl+C should quit without running reclaim"
+            );
+        }
+        assert!(restored.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn unbound_control_keys_do_not_run_modal_actions() {
+        let mut app = App::with_processes(vec![fixture_proc()]);
+        let result = run_script(&mut app, vec![ctrl_key('k'), press(KeyCode::Char('q'))]);
+        assert!(result.is_ok(), "event loop failed: {result:?}");
+        assert!(!app.is_confirming_kill());
+        assert!(app.should_quit);
+
+        let mut app = App::with_processes(vec![fixture_proc()]);
+        let result = run_script(&mut app, vec![ctrl_key('r'), press(KeyCode::Char('q'))]);
+        assert!(result.is_ok(), "event loop failed: {result:?}");
+        assert!(
+            !app.status.contains("Refreshing"),
+            "Ctrl+R should not refresh, status: {}",
+            app.status
+        );
+        assert!(app.should_quit);
     }
 
     fn fixture_proc() -> ProcessInfo {
