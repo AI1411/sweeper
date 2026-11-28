@@ -16,9 +16,10 @@ pub fn run_memory(
     leaks: bool,
     dry_run: bool,
     json: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     match action {
-        Some(crate::cli::MemoryAction::Reclaim) => run_memory_reclaim(dry_run, json),
+        Some(crate::cli::MemoryAction::Reclaim) => run_memory_reclaim(dry_run, json, assume_yes),
         Some(crate::cli::MemoryAction::Watch {
             interval,
             containers,
@@ -65,7 +66,7 @@ fn run_memory_show(
     Ok(())
 }
 
-pub fn run_memory_reclaim(dry_run: bool, json: bool) -> anyhow::Result<()> {
+pub fn run_memory_reclaim(dry_run: bool, json: bool, assume_yes: bool) -> anyhow::Result<()> {
     if !cfg!(target_os = "macos") && !docker_available() {
         anyhow::bail!(
             "sw memory reclaim requires macOS with OrbStack/Docker or a running Docker daemon"
@@ -83,10 +84,13 @@ pub fn run_memory_reclaim(dry_run: bool, json: bool) -> anyhow::Result<()> {
         if dry_run {
             return emit_json(&proposal);
         }
-        if !confirm(&format!(
-            "Reclaim approximately {}?",
-            format_estimate(estimate.reclaimable_bytes)
-        ))? {
+        if !confirm(
+            &format!(
+                "Reclaim approximately {}?",
+                format_estimate(estimate.reclaimable_bytes)
+            ),
+            assume_yes,
+        )? {
             println!("{}", style::dim("Cancelled."));
             return Ok(());
         }
@@ -108,10 +112,13 @@ pub fn run_memory_reclaim(dry_run: bool, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     println!();
-    if !confirm(&format!(
-        "Reclaim approximately {}?",
-        format_estimate(estimate.reclaimable_bytes)
-    ))? {
+    if !confirm(
+        &format!(
+            "Reclaim approximately {}?",
+            format_estimate(estimate.reclaimable_bytes)
+        ),
+        assume_yes,
+    )? {
         println!("{}", style::dim("Cancelled."));
         return Ok(());
     }

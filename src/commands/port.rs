@@ -128,6 +128,7 @@ pub fn run_ports(
     tree: bool,
     dry_run: bool,
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let procs = list_processes_with_cpu();
     let (targets, unused) = collect_unique_targets(&procs, ports)?;
@@ -168,7 +169,7 @@ pub fn run_ports(
     } else {
         format!("Kill all {} processes?", targets.len())
     };
-    let chosen = confirm_or_pick(targets.len(), &label, ParseHigh::None)?;
+    let chosen = confirm_or_pick(targets.len(), &label, ParseHigh::None, assume_yes)?;
     if chosen.is_empty() {
         println!("{}", style::warn("Cancelled."));
         return Ok(());

@@ -1,3 +1,5 @@
+use std::io::BufRead;
+
 use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
 use crate::process::ProcessInfo;
@@ -5,7 +7,8 @@ use crate::report::KillResult;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
-use super::confirm::confirm;
+use super::confirm::confirm_read;
+use super::select::{confirm_or_pick_from, ParseHigh};
 
 /// Wording of the per-process prompt after SIGTERM leaves a target alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,11 +25,77 @@ pub struct TargetKill {
 }
 
 pub fn confirm_force(prompt: ForcePrompt, pid: u32) -> anyhow::Result<bool> {
+    let stdin = std::io::stdin();
+    let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+    let mut reader = stdin.lock();
+    confirm_force_from(prompt, pid, is_terminal, &mut reader)
+}
+
+/// `--yes` does not answer this prompt. Without a terminal the survivor stays
+/// alive unless the caller already passed `--force` (which skips this prompt).
+pub fn confirm_force_from(
+    prompt: ForcePrompt,
+    pid: u32,
+    is_terminal: bool,
+    reader: &mut dyn BufRead,
+) -> anyhow::Result<bool> {
     let text = match prompt {
         ForcePrompt::PidStillAlive => format!("PID {pid} still alive. Force kill?"),
         ForcePrompt::Short => "Force kill?".to_string(),
     };
-    Ok(confirm(&text)?)
+    if !is_terminal {
+        eprintln!("PID {pid} still alive. Not sending SIGKILL without a terminal; pass --force.");
+        return Ok(false);
+    }
+    Ok(confirm_read(&text, false, true, reader)?)
+}
+
+/// Inputs for [`run_kill_confirmation`] that are not the target list.
+pub struct KillConfirm {
+    pub force: bool,
+    pub allow_other_users: bool,
+    pub assume_yes: bool,
+    pub is_terminal: bool,
+    pub force_prompt: ForcePrompt,
+}
+
+/// Confirm, then signal the chosen rows. A non-terminal stdin returns an error
+/// before any kill hook runs. `assume_yes` selects every row and still does
+/// not read `reader`.
+pub fn run_kill_confirmation(
+    targets: &[ProcessInfo],
+    label: &str,
+    high: ParseHigh<'_>,
+    opts: &KillConfirm,
+    reader: &mut dyn BufRead,
+) -> anyhow::Result<()> {
+    let chosen = confirm_or_pick_from(
+        targets.len(),
+        label,
+        high,
+        opts.assume_yes,
+        opts.is_terminal,
+        reader,
+    )?;
+    if chosen.is_empty() {
+        println!("{}", style::warn("Cancelled."));
+        return Ok(());
+    }
+    let chosen_targets: Vec<&ProcessInfo> = chosen.iter().map(|&idx| &targets[idx]).collect();
+    let specs: Vec<(u32, &str, u64)> = chosen_targets
+        .iter()
+        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .collect();
+    let kills = kill_outcomes(&specs, opts.force, opts.allow_other_users, |pid| {
+        confirm_force_from(opts.force_prompt, pid, opts.is_terminal, reader)
+    })?;
+    let outcomes: Vec<_> = chosen_targets
+        .iter()
+        .zip(&kills)
+        .map(|(process, kill)| record_and_print(process, kill))
+        .collect();
+    crate::report::print_kill_summary(&outcomes);
+    Ok(())
 }
 
 /// SIGTERM every confirmed target, wait once, then SIGKILL the survivors the
@@ -95,6 +164,7 @@ fn format_kill_line(name: &str, pid: u32, outcome: KillOutcome) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -219,6 +289,55 @@ mod tests {
         assert!(kills
             .iter()
             .all(|kill| { kill.use_force && kill.outcome == KillOutcome::ForceKilled }));
+    }
+
+    #[test]
+    fn piped_yes_does_not_reach_the_kill_hook() {
+        let _lock = lock_kill_hooks_for_test();
+        let _clear = ClearHooks;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&hits);
+        set_kill_hook(Some(Box::new(move |_, _, _| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(KillOutcome::Terminated)
+        })));
+
+        let process = proc(42_424);
+        let mut input = std::io::Cursor::new(&b"y\ny\n"[..]);
+        let err = run_kill_confirmation(
+            &[process],
+            "Kill this process?",
+            ParseHigh::None,
+            &KillConfirm {
+                force: false,
+                allow_other_users: false,
+                assume_yes: false,
+                is_terminal: false,
+                force_prompt: ForcePrompt::PidStillAlive,
+            },
+            &mut input,
+        )
+        .expect_err("piped y must not confirm a kill");
+
+        let message = err.to_string();
+        assert!(
+            message.contains("non-terminal") && message.contains("--yes"),
+            "{message}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        let mut rest = String::new();
+        input.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "y\ny\n", "piped answers must stay unread");
+    }
+
+    #[test]
+    fn non_terminal_force_prompt_does_not_read_or_escalate() {
+        let mut input = std::io::Cursor::new(&b"y\n"[..]);
+        let escalate = confirm_force_from(ForcePrompt::Short, 7, false, &mut input).unwrap();
+        assert!(!escalate);
+        let mut rest = String::new();
+        input.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "y\n");
     }
 
     #[test]

@@ -1,5 +1,3 @@
-use std::io::{self, Write};
-
 use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
@@ -7,8 +5,12 @@ use crate::report;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
-use super::confirm::confirm;
+use super::confirm::{confirm, read_terminal_line};
 use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
+
+const TOP_NEEDS_TTY: &str = "\
+sw top kill selection requires a terminal. --yes does not pick a rank. \
+Use --dry-run or --json to list without a prompt. Piped stdin is not accepted";
 
 pub fn run_top(
     force: bool,
@@ -16,6 +18,7 @@ pub fn run_top(
     dry_run: bool,
     json: bool,
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let procs = without_current_process(list_processes_with_cpu());
     let cpu_leaders = top_by_cpu(&procs, 10);
@@ -45,13 +48,8 @@ pub fn run_top(
         return Ok(());
     }
 
-    print!(
-        "{} ",
-        style::dim("Kill by CPU rank [1-10], memory rank [m1-m10], PID, or q:")
-    );
-    io::stdout().flush()?;
-    let mut buf = String::new();
-    io::stdin().read_line(&mut buf)?;
+    let prompt = style::dim("Kill by CPU rank [1-10], memory rank [m1-m10], PID, or q:");
+    let buf = read_terminal_line(&prompt, TOP_NEEDS_TTY)?;
     let choice = buf.trim();
     if choice.eq_ignore_ascii_case("q") || choice.is_empty() {
         println!("{}", style::warn("Skipped."));
@@ -78,7 +76,7 @@ pub fn run_top(
     } else {
         format!(" (pid {})", p.pid)
     };
-    if !confirm(&kill_confirm_prompt(&p.name, &detail))? {
+    if !confirm(&kill_confirm_prompt(&p.name, &detail), assume_yes)? {
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }

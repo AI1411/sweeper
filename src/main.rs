@@ -23,16 +23,24 @@ fn main() -> anyhow::Result<()> {
     let dry_run = cli.dry_run;
     let json = cli.json;
     let allow_other_users = cli.allow_other_users;
+    let assume_yes = cli.assume_yes;
     match cli.target {
-        Target::Name(q) => name::run_name(&q, force, tree, dry_run, allow_other_users)?,
-        Target::Ports(ps) => port::run_ports(&ps, force, tree, dry_run, allow_other_users)?,
+        Target::Name(q) => name::run_name(&q, force, tree, dry_run, allow_other_users, assume_yes)?,
+        Target::Ports(ps) => {
+            port::run_ports(&ps, force, tree, dry_run, allow_other_users, assume_yes)?
+        }
         Target::Sub(SubCommand::Ports) => ports_list::run_ports_list(json)?,
         Target::Sub(SubCommand::Top) => {
-            top::run_top(force, tree, dry_run, json, allow_other_users)?
+            top::run_top(force, tree, dry_run, json, allow_other_users, assume_yes)?
         }
-        Target::Sub(SubCommand::Clean { exclude }) => {
-            clean::run_clean(force, &exclude, dry_run, json, allow_other_users)?
-        }
+        Target::Sub(SubCommand::Clean { exclude }) => clean::run_clean(
+            force,
+            &exclude,
+            dry_run,
+            json,
+            allow_other_users,
+            assume_yes,
+        )?,
         Target::Sub(SubCommand::History {
             last,
             project,
@@ -46,7 +54,7 @@ fn main() -> anyhow::Result<()> {
             json,
         })?,
         Target::Sub(SubCommand::Project { name }) => {
-            project::run_project(name, force, dry_run, json, allow_other_users)?
+            project::run_project(name, force, dry_run, json, allow_other_users, assume_yes)?
         }
         Target::Sub(SubCommand::Disk { top }) => disk::run_disk(top, json)?,
         Target::Sub(SubCommand::Cache) => cache::run_cache(json)?,
@@ -63,7 +71,9 @@ fn main() -> anyhow::Result<()> {
                     anyhow::anyhow!("invalid --sort value: {s} (use memory, name, or status)")
                 })?,
             };
-            memory::run_memory(action, sort_field, warn_above, leaks, dry_run, json)?
+            memory::run_memory(
+                action, sort_field, warn_above, leaks, dry_run, json, assume_yes,
+            )?
         }
         Target::Sub(SubCommand::Completions { shell }) => completions::run_completions(&shell)?,
         Target::Sub(SubCommand::Doctor) => doctor::run_doctor(json)?,
