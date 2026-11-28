@@ -1,3 +1,4 @@
+use crate::memory::format_bytes;
 use crate::process::kill::KillOutcome;
 use crate::style;
 
@@ -104,7 +105,7 @@ fn format_kill_summary_from_parts(count: usize, bytes: u64, ports: &[u16]) -> St
         out,
         "{} {}",
         style::dim("Estimated memory freed:"),
-        style::mem(format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0)))
+        style::mem(format_bytes(bytes))
     )
     .unwrap();
     if ports.is_empty() {

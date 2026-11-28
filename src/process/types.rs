@@ -25,6 +25,10 @@ pub struct ProcessInfo {
 }
 
 impl ProcessInfo {
+    /// Binary megabytes (`bytes / 1024²`).
+    ///
+    /// Display paths use [`crate::memory::format_bytes`], which keeps this base
+    /// and picks MB, GB, or a smaller unit from the size.
     pub fn memory_mb(&self) -> f64 {
         self.memory_bytes as f64 / (1024.0 * 1024.0)
     }

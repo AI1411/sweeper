@@ -43,7 +43,7 @@ fn memory_report_sorts_by_name() {
 
 #[test]
 fn format_bytes_matches_fixture_scale() {
-    assert!(
-        format_bytes(1_200_000_000).contains("GB") || format_bytes(1_200_000_000).contains("MB")
-    );
+    assert_eq!(format_bytes(1_200_000_000), "1.1 GB");
+    assert_eq!(format_bytes(19 * 1024 * 1024), "19 MB");
+    assert_eq!(format_bytes(1024 * 1024 * 1024), "1.0 GB");
 }

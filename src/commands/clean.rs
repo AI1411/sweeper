@@ -337,12 +337,11 @@ pub fn format_summary_lines(
         .unwrap();
     }
     if summary.estimated_bytes > 0 {
-        let mb = summary.estimated_bytes as f64 / (1024.0 * 1024.0);
         writeln!(
             out,
             "{} {}",
             style::dim("Estimated memory reclaim:"),
-            style::mem(format!("{mb:.0} MB"))
+            style::mem(format_bytes(summary.estimated_bytes))
         )
         .unwrap();
     }

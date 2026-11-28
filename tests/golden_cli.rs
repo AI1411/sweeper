@@ -141,3 +141,47 @@ fn golden_ports_table() {
     let out = format_ports_table(&rows, &procs);
     golden_compare("ports_table", &out);
 }
+
+#[test]
+fn golden_memory_units() {
+    setup_no_color();
+    use sweeper::commands::select::format_process_row;
+    use sweeper::memory::format_bytes;
+
+    let units = [
+        format_bytes(19 * 1024 * 1024),
+        format_bytes(1_000_000_000),
+        format_bytes(1024 * 1024 * 1024),
+        format_bytes(1_200_000_000),
+        format_bytes(18_400_000_000),
+        format_bytes(512 * 1024),
+        format_bytes(0),
+    ];
+    let kill = format_kill_summary(&[KillResult::new(
+        19 * 1024 * 1024,
+        vec![],
+        KillOutcome::Terminated,
+    )]);
+    let summary = CleanSummary {
+        stale_servers: 0,
+        orphans: 0,
+        zombies: 0,
+        idle_listeners: 0,
+        listening: 0,
+        estimated_bytes: 19 * 1024 * 1024,
+    };
+    let clean = format_summary_lines(&summary, 1, None);
+    let mut small = fixture_proc();
+    small.memory_bytes = 19 * 1024 * 1024;
+    let mut large = fixture_proc();
+    large.memory_bytes = 2 * 1024 * 1024 * 1024;
+    let actual = format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        units.join("\n"),
+        kill.trim_end(),
+        clean.trim_end(),
+        format_process_row(1, &small),
+        format_process_row(2, &large)
+    );
+    golden_compare("memory_units", &actual);
+}
