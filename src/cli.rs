@@ -1,4 +1,5 @@
-use clap::{Parser, Subcommand as ClapSubcommand};
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser, Subcommand as ClapSubcommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -57,6 +58,7 @@ pub enum MemoryAction {
 #[derive(Debug, Parser)]
 #[command(
     name = "sw",
+    version,
     about = "Sweep unwanted processes away",
     long_about = "Sweeper (sw) — developer-focused process browser and safe killer.\n\n\
 Safety: default SIGTERM; SIGKILL only with --force or TUI K. Protected system daemons \
@@ -91,8 +93,11 @@ pub struct CliArgs {
     #[command(subcommand)]
     subcommand: Option<RawSub>,
 
-    /// Positional targets: names and/or :ports (flags after targets are allowed)
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    /// Positional targets: names and/or :ports (known flags after targets are allowed)
+    // Unknown tokens that look like flags must not become search queries.
+    // `allow_hyphen_values` stays off so clap rejects them before any positional;
+    // a name that starts with `-` is still accepted after `--` (`sw -- -weird-name`).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = false)]
     raw_targets: Vec<String>,
 }
 
@@ -221,13 +226,27 @@ impl Cli {
         let mut dry_run = args.dry_run;
         let mut json = args.json;
         let mut raw_targets = Vec::new();
+        // Clap consumes a leading `--`. A hyphen-prefixed value with no earlier
+        // positional is that escaped name, and everything after it is literal too.
+        let mut literal = false;
         for t in args.raw_targets {
+            if t == "--" {
+                literal = true;
+                continue;
+            }
+            if !literal && raw_targets.is_empty() && t.starts_with('-') {
+                literal = true;
+            }
+            if literal || !t.starts_with('-') {
+                raw_targets.push(t);
+                continue;
+            }
             match t.as_str() {
                 "--force" => force = true,
                 "--tree" => tree = true,
                 "--dry-run" => dry_run = true,
                 "--json" => json = true,
-                _ => raw_targets.push(t),
+                _ => unknown_flag(&t),
             }
         }
         let target = match resolve_target(args.subcommand, raw_targets) {
@@ -245,6 +264,15 @@ impl Cli {
             target,
         }
     }
+}
+
+fn unknown_flag(flag: &str) -> ! {
+    let mut cmd = CliArgs::command();
+    cmd.error(
+        ErrorKind::UnknownArgument,
+        format!("unexpected argument '{flag}' found"),
+    )
+    .exit();
 }
 
 fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Result<Target, String> {
