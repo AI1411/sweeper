@@ -1,0 +1,215 @@
+use crate::history::{entry_for_process, record_history, KillSignal};
+use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
+use crate::process::ProcessInfo;
+use crate::report::KillResult;
+use crate::style;
+
+use super::confirm::confirm;
+
+/// Wording of the per-process prompt after SIGTERM leaves a target alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForcePrompt {
+    /// `PID 123 still alive. Force kill?`
+    PidStillAlive,
+    /// `Force kill?`
+    Short,
+}
+
+pub struct TargetKill {
+    pub outcome: KillOutcome,
+    pub use_force: bool,
+}
+
+pub fn confirm_force(prompt: ForcePrompt, pid: u32) -> anyhow::Result<bool> {
+    let text = match prompt {
+        ForcePrompt::PidStillAlive => format!("PID {pid} still alive. Force kill?"),
+        ForcePrompt::Short => "Force kill?".to_string(),
+    };
+    Ok(confirm(&text)?)
+}
+
+/// SIGTERM every confirmed target, wait once, then SIGKILL the survivors the
+/// caller agrees to force in one follow-up batch.
+pub fn kill_outcomes(
+    targets: &[(u32, &str, u64)],
+    force: bool,
+    allow_other_users: bool,
+    mut ask_force: impl FnMut(u32) -> anyhow::Result<bool>,
+) -> anyhow::Result<Vec<TargetKill>> {
+    let mut outcomes = kill_pids_batch(targets, KillOptions::new(force, allow_other_users))?;
+    let mut forced = vec![force; outcomes.len()];
+    if !force {
+        let mut again: Vec<(usize, (u32, &str, u64))> = Vec::new();
+        for (index, (pid, outcome)) in outcomes.iter().enumerate() {
+            if *outcome == KillOutcome::StillAlive && ask_force(*pid)? {
+                forced[index] = true;
+                again.push((index, targets[index]));
+            }
+        }
+        if !again.is_empty() {
+            let refs: Vec<(u32, &str, u64)> = again.iter().map(|(_, target)| *target).collect();
+            let forced_results = kill_pids_batch(&refs, KillOptions::new(true, allow_other_users))?;
+            for ((index, _), (_, outcome)) in again.into_iter().zip(forced_results) {
+                outcomes[index].1 = outcome;
+            }
+        }
+    }
+    Ok(outcomes
+        .into_iter()
+        .zip(forced)
+        .map(|((_, outcome), use_force)| TargetKill { outcome, use_force })
+        .collect())
+}
+
+pub fn record_and_print(process: &ProcessInfo, kill: &TargetKill) -> KillResult {
+    let signal = if kill.use_force && kill.outcome == KillOutcome::ForceKilled {
+        KillSignal::Kill
+    } else {
+        KillSignal::Term
+    };
+    record_history(entry_for_process(
+        process.pid,
+        &process.name,
+        process.ports.clone(),
+        signal,
+        kill.outcome.to_string(),
+        Some(process),
+    ));
+    println!(
+        "{} {} {}: {}",
+        style::process_name(&process.name),
+        style::dim("pid"),
+        style::pid(process.pid),
+        style::kill_outcome(kill.outcome)
+    );
+    KillResult::new(process.memory_bytes, process.ports.clone(), kill.outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::process::kill::{lock_kill_hooks_for_test, set_kill_hook, set_term_wait_hook};
+
+    struct ClearHooks;
+
+    impl Drop for ClearHooks {
+        fn drop(&mut self) {
+            set_kill_hook(None);
+            set_term_wait_hook(None);
+        }
+    }
+
+    fn proc(pid: u32) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            ppid: 1,
+            name: format!("worker-{pid}"),
+            cpu: 0.0,
+            memory_bytes: 1024,
+            ports: vec![],
+            command: None,
+            argv: Vec::new(),
+            cwd: None,
+            run_time_secs: 0,
+            start_time: 1_700_000_000,
+            is_zombie: false,
+        }
+    }
+
+    fn specs(processes: &[ProcessInfo]) -> Vec<(u32, &str, u64)> {
+        processes
+            .iter()
+            .map(|process| (process.pid, process.name.as_str(), process.start_time))
+            .collect()
+    }
+
+    #[test]
+    fn ten_confirmed_targets_wait_once() {
+        let _lock = lock_kill_hooks_for_test();
+        let _clear = ClearHooks;
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&waits);
+        set_kill_hook(Some(Box::new(|_, _, _| Ok(KillOutcome::Terminated))));
+        set_term_wait_hook(Some(Box::new(move |count| {
+            seen.lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push(count);
+        })));
+
+        let processes: Vec<ProcessInfo> = (1..=10).map(|index| proc(50_000 + index)).collect();
+        let targets = specs(&processes);
+        let mut asks = 0;
+        let kills = kill_outcomes(&targets, false, false, |_| {
+            asks += 1;
+            Ok(true)
+        })
+        .expect("batch");
+
+        assert_eq!(
+            waits
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .as_slice(),
+            &[10],
+            "CLI kill flows wait once for the confirmed batch"
+        );
+        assert_eq!(asks, 0, "terminated targets do not ask for SIGKILL");
+        assert_eq!(kills.len(), 10);
+        assert!(kills
+            .iter()
+            .all(|kill| kill.outcome == KillOutcome::Terminated));
+    }
+
+    #[test]
+    fn survivors_are_force_killed_in_one_follow_up_batch() {
+        let _lock = lock_kill_hooks_for_test();
+        let _clear = ClearHooks;
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&waits);
+        let signals = Arc::new(AtomicUsize::new(0));
+        let signals_hook = Arc::clone(&signals);
+        set_kill_hook(Some(Box::new(move |_pid, _name, force| {
+            signals_hook.fetch_add(1, Ordering::SeqCst);
+            if force {
+                Ok(KillOutcome::ForceKilled)
+            } else {
+                Ok(KillOutcome::StillAlive)
+            }
+        })));
+        set_term_wait_hook(Some(Box::new(move |count| {
+            seen.lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push(count);
+        })));
+
+        let processes: Vec<ProcessInfo> = (1..=10).map(|index| proc(60_000 + index)).collect();
+        let targets = specs(&processes);
+        let asks = Arc::new(AtomicUsize::new(0));
+        let asks_hook = Arc::clone(&asks);
+        let kills = kill_outcomes(&targets, false, false, move |_| {
+            asks_hook.fetch_add(1, Ordering::SeqCst);
+            Ok(true)
+        })
+        .expect("batch");
+
+        assert_eq!(
+            waits
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .as_slice(),
+            &[10, 10]
+        );
+        assert_eq!(asks.load(Ordering::SeqCst), 10);
+        assert_eq!(
+            signals.load(Ordering::SeqCst),
+            20,
+            "SIGTERM batch then SIGKILL batch"
+        );
+        assert!(kills
+            .iter()
+            .all(|kill| { kill.use_force && kill.outcome == KillOutcome::ForceKilled }));
+    }
+}

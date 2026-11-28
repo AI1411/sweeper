@@ -24,6 +24,13 @@ pub struct PendingKill {
     pub tree: bool,
 }
 
+/// Targets for a kill whose wait is running off the UI thread.
+pub struct InflightKill {
+    pub targets: Vec<ProcessInfo>,
+    pub force: bool,
+    pub tree: bool,
+}
+
 pub struct App {
     pub processes: Vec<ProcessInfo>,
     pub filtered: Vec<usize>,
@@ -41,6 +48,9 @@ pub struct App {
     pub viewport_rows: usize,
     /// When set, kill keys showed a preview and await `y` / `n` / Esc.
     pub confirming_kill: Option<PendingKill>,
+    /// True while SIGTERM/SIGKILL for a batch is running off the UI thread.
+    pub kill_in_progress: bool,
+    pub inflight_kill: Option<InflightKill>,
     /// Process detail panel for the current row.
     pub show_detail: bool,
     pub tree_view: bool,
@@ -80,6 +90,8 @@ impl App {
             table_state: TableState::default(),
             viewport_rows: 20,
             confirming_kill: None,
+            kill_in_progress: false,
+            inflight_kill: None,
             show_detail: false,
             tree_view: false,
             tree_rows: Vec::new(),
@@ -913,7 +925,8 @@ impl App {
     }
 
     pub fn should_auto_refresh_stats(&self) -> bool {
-        !self.resources_open
+        !self.kill_in_progress
+            && !self.resources_open
             && self.view_mode == ViewMode::Processes
             && !self.searching
             && !self.is_confirming_kill()

@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::history::{entry_for_process, record_history, KillSignal};
-use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{pids_for_port, pids_for_ports};
@@ -9,7 +7,7 @@ use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
 use crate::style;
 
-use super::confirm::confirm;
+use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 use super::select::{confirm_or_pick, format_process_header, format_process_row, ParseHigh};
 
 #[derive(Debug, Clone)]
@@ -17,6 +15,37 @@ struct PortTarget {
     pid: u32,
     ports: Vec<u16>,
     info: Option<ProcessInfo>,
+}
+
+fn process_for_port_kill(pid: u32, procs: &[ProcessInfo], targets: &[PortTarget]) -> ProcessInfo {
+    let target = targets.iter().find(|candidate| candidate.pid == pid);
+    if let Some(info) = procs.iter().find(|process| process.pid == pid) {
+        let mut owned = info.clone();
+        if let Some(target) = target {
+            owned.ports.clone_from(&target.ports);
+        }
+        return owned;
+    }
+    target
+        .map(target_as_process)
+        .unwrap_or_else(|| unknown_process(pid))
+}
+
+fn unknown_process(pid: u32) -> ProcessInfo {
+    ProcessInfo {
+        pid,
+        ppid: 0,
+        name: "?".into(),
+        cpu: 0.0,
+        memory_bytes: 0,
+        ports: Vec::new(),
+        command: None,
+        argv: Vec::new(),
+        cwd: None,
+        run_time_secs: 0,
+        start_time: 0,
+        is_zombie: false,
+    }
 }
 
 fn target_as_process(t: &PortTarget) -> ProcessInfo {
@@ -151,64 +180,22 @@ pub fn run_ports(
         root_pids
     };
 
-    let mut outcomes = Vec::new();
-    for pid in kill_pids {
-        let target = targets.iter().find(|t| t.pid == pid);
-        let info = procs.iter().find(|p| p.pid == pid);
-        let (name, start_time) = info
-            .map(|p| (p.name.as_str(), p.start_time))
-            .or_else(|| {
-                target.and_then(|t| t.info.as_ref().map(|p| (p.name.as_str(), p.start_time)))
-            })
-            .unwrap_or(("?", 0));
-        let mem = info
-            .map(|p| p.memory_bytes)
-            .or_else(|| target.and_then(|t| t.info.as_ref().map(|p| p.memory_bytes)))
-            .unwrap_or(0);
-        let ports_rec = target
-            .map(|t| t.ports.clone())
-            .or_else(|| info.map(|p| p.ports.clone()))
-            .unwrap_or_default();
-
-        let mut use_force = force;
-        let mut outcome = kill_pid(
-            pid,
-            name,
-            start_time,
-            KillOptions::new(use_force, allow_other_users),
-        )?;
-        if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
-            use_force = true;
-            outcome = kill_pid(
-                pid,
-                name,
-                start_time,
-                KillOptions::new(true, allow_other_users),
-            )?;
-        }
-        let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
-            KillSignal::Kill
-        } else {
-            KillSignal::Term
-        };
-        let info = procs.iter().find(|p| p.pid == pid);
-        record_history(entry_for_process(
-            pid,
-            name,
-            ports_rec.clone(),
-            signal,
-            outcome.to_string(),
-            info,
-        ));
-        println!(
-            "{} {} {}: {}",
-            style::process_name(name),
-            style::dim("pid"),
-            style::pid(pid),
-            style::kill_outcome(outcome)
-        );
-        outcomes.push(crate::report::KillResult::new(mem, ports_rec, outcome));
-    }
+    let processes: Vec<ProcessInfo> = kill_pids
+        .iter()
+        .map(|&pid| process_for_port_kill(pid, &procs, &targets))
+        .collect();
+    let specs: Vec<(u32, &str, u64)> = processes
+        .iter()
+        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .collect();
+    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
+        confirm_force(ForcePrompt::Short, pid)
+    })?;
+    let outcomes: Vec<_> = processes
+        .iter()
+        .zip(&kills)
+        .map(|(process, kill)| record_and_print(process, kill))
+        .collect();
     crate::report::print_kill_summary(&outcomes);
     Ok(())
 }

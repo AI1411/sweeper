@@ -20,16 +20,20 @@ use ratatui::backend::Backend;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
 
+use crate::error::{Result as KillResult, SweeperError};
 use crate::history::{entry_for_process, record_history, KillSignal};
-use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
+use crate::process::kill::{kill_pids_batch_reporting, KillOptions, KillOutcome, TermWaitProgress};
 use crate::process::list::ProcessSnapshot;
 use crate::process::ports::listening_ports_cached;
 use crate::process::tree::collect_tree_pids;
-use crate::tui::app::ViewMode;
+use crate::process::ProcessInfo;
+use crate::tui::app::{InflightKill, ViewMode};
 
 enum Msg {
     Ports(Vec<(u16, u32)>),
     Resources(Box<crate::tui::resources::ResourceSnapshot>),
+    KillProgress(TermWaitProgress),
+    KillFinished(KillResult<Vec<(u32, KillOutcome)>>),
 }
 
 /// Restores the terminal when dropped, so a `?` after raw mode is enabled cannot skip cleanup.
@@ -63,6 +67,27 @@ impl<F: FnOnce()> Drop for TerminalGuard<F> {
 thread_local! {
     static RESTORE_OVERRIDE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
         std::cell::RefCell::new(None);
+    static TEST_STATUSES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn publish_test_status(status: &str) {
+    TEST_STATUSES.with(|slot| {
+        let mut statuses = slot.borrow_mut();
+        if statuses.last().map(String::as_str) != Some(status) {
+            statuses.push(status.to_string());
+        }
+    });
+}
+
+#[cfg(test)]
+fn test_status() -> String {
+    TEST_STATUSES.with(|slot| slot.borrow().last().cloned().unwrap_or_default())
+}
+
+#[cfg(test)]
+fn take_test_statuses() -> Vec<String> {
+    TEST_STATUSES.with(|slot| std::mem::take(&mut *slot.borrow_mut()))
 }
 
 fn restore_terminal() {
@@ -154,20 +179,34 @@ fn run_event_loop<B: Backend, E: EventSource>(
     let mut last_port_refresh = Instant::now();
 
     loop {
-        while let Ok(msg) = rx.try_recv() {
-            match msg {
-                Msg::Ports(ports) => {
-                    app.apply_ports(&ports);
+        drain_messages(app, rx);
+
+        if app.kill_in_progress {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(Msg::KillFinished(result)) => {
+                    finish_kill(app, result);
+                    continue;
                 }
-                Msg::Resources(snapshot) => {
-                    app.apply_resource_snapshot(*snapshot);
+                Ok(msg) => {
+                    apply_message(app, msg);
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    app.kill_in_progress = false;
                 }
             }
         }
 
         if app.dirty {
             terminal.draw(|frame| ui::draw(frame, app))?;
+            #[cfg(test)]
+            publish_test_status(&app.status);
             app.clear_dirty();
+        }
+
+        if app.should_quit && !app.kill_in_progress {
+            break;
         }
 
         let timeout = tick_rate.saturating_sub(last_tick.elapsed());
@@ -178,7 +217,8 @@ fn run_event_loop<B: Backend, E: EventSource>(
                         continue;
                     }
                     app.mark_dirty();
-                    if handle_key(app, key, tx, terminal)? {
+                    let quit = handle_key(app, key, tx, terminal)?;
+                    if quit && !app.kill_in_progress {
                         break;
                     }
                 }
@@ -202,13 +242,14 @@ fn run_event_loop<B: Backend, E: EventSource>(
             && !app.resources_open
             && !app.is_confirming_kill()
             && !app.is_confirming_reclaim()
+            && !app.kill_in_progress
             && last_port_refresh.elapsed() >= port_refresh_rate
         {
             last_port_refresh = Instant::now();
             spawn_port_loader(tx.clone());
         }
 
-        if app.should_quit {
+        if app.should_quit && !app.kill_in_progress {
             break;
         }
     }
@@ -245,6 +286,13 @@ fn handle_key<B: Backend>(
     if key.kind != KeyEventKind::Press {
         return Ok(false);
     }
+    if app.kill_in_progress {
+        if matches!(key.code, KeyCode::Char('q')) {
+            app.should_quit = true;
+            app.mark_dirty();
+        }
+        return Ok(false);
+    }
     if app.is_confirming_reclaim() {
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -262,7 +310,7 @@ fn handle_key<B: Backend>(
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(pending) = app.take_pending_kill() {
-                    kill_selection(app, pending.force, pending.tree);
+                    begin_kill(app, pending.force, pending.tree, tx);
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -435,10 +483,82 @@ fn request_kill_preview<B: Backend>(
     Ok(())
 }
 
-fn kill_selection(app: &mut App, force: bool, tree: bool) {
+fn drain_messages(app: &mut App, rx: &mpsc::Receiver<Msg>) {
+    let mut finished = None;
+    while let Ok(msg) = rx.try_recv() {
+        match msg {
+            Msg::KillFinished(result) => finished = Some(result),
+            other => apply_message(app, other),
+        }
+    }
+    if let Some(result) = finished {
+        finish_kill(app, result);
+    }
+}
+
+fn apply_message(app: &mut App, msg: Msg) {
+    match msg {
+        Msg::Ports(ports) => {
+            let status = kill_status_to_keep(app);
+            app.apply_ports(&ports);
+            restore_kill_status(app, status);
+        }
+        Msg::Resources(snapshot) => {
+            let status = kill_status_to_keep(app);
+            app.apply_resource_snapshot(*snapshot);
+            restore_kill_status(app, status);
+        }
+        Msg::KillProgress(progress) => {
+            if app.kill_in_progress && progress.alive > 0 {
+                app.status = format_wait_status(progress);
+                app.mark_dirty();
+            }
+        }
+        Msg::KillFinished(result) => finish_kill(app, result),
+    }
+}
+
+fn kill_status_to_keep(app: &App) -> Option<String> {
+    app.kill_in_progress.then(|| app.status.clone())
+}
+
+fn restore_kill_status(app: &mut App, status: Option<String>) {
+    if let Some(status) = status {
+        app.status = status;
+        app.mark_dirty();
+    }
+}
+
+fn format_wait_status(progress: TermWaitProgress) -> String {
+    format!(
+        "Waiting for {}/{} process(es) to exit… {:.1}s",
+        progress.alive,
+        progress.total,
+        progress.elapsed.as_secs_f32()
+    )
+}
+
+struct KillFinishedOnDrop {
+    tx: mpsc::Sender<Msg>,
+    armed: bool,
+}
+
+impl Drop for KillFinishedOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tx.send(Msg::KillFinished(Err(SweeperError::Kill(
+                0,
+                "kill interrupted".into(),
+            ))));
+        }
+    }
+}
+
+fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
     let roots = app.pids_to_kill();
     if roots.is_empty() {
         app.status = "Nothing to kill".into();
+        app.mark_dirty();
         return;
     }
 
@@ -447,61 +567,114 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) {
     } else {
         roots
     };
-
-    let targets: Vec<(u32, String, u64)> = pids
+    let targets: Vec<ProcessInfo> = pids
         .iter()
         .map(|pid| {
-            let info = app.processes.iter().find(|p| p.pid == *pid);
-            let name = info.map(|p| p.name.clone()).unwrap_or_else(|| "?".into());
-            let start_time = info.map(|p| p.start_time).unwrap_or(0);
-            (*pid, name, start_time)
+            app.processes
+                .iter()
+                .find(|process| process.pid == *pid)
+                .cloned()
+                .unwrap_or_else(|| unknown_process(*pid))
         })
         .collect();
-    let target_refs: Vec<(u32, &str, u64)> = targets
+    let owned: Vec<(u32, String, u64)> = targets
         .iter()
-        .map(|(pid, name, start_time)| (*pid, name.as_str(), *start_time))
+        .map(|process| (process.pid, process.name.clone(), process.start_time))
         .collect();
-    let outcomes =
-        match kill_pids_batch(&target_refs, KillOptions::new(force, app.allow_other_users)) {
-            Ok(outcomes) => outcomes,
-            Err(err) => {
-                app.status = format!("Kill failed: {err}");
-                return;
-            }
+    let allow_other_users = app.allow_other_users;
+    let count = owned.len();
+    app.inflight_kill = Some(InflightKill {
+        targets,
+        force,
+        tree,
+    });
+    app.kill_in_progress = true;
+    app.status = format!("Terminating {count} process(es)…");
+    app.mark_dirty();
+
+    let tx_worker = tx.clone();
+    thread::spawn(move || {
+        let tx_done = tx_worker.clone();
+        let mut guard = KillFinishedOnDrop {
+            tx: tx_worker,
+            armed: true,
         };
+        let refs: Vec<(u32, &str, u64)> = owned
+            .iter()
+            .map(|(pid, name, start_time)| (*pid, name.as_str(), *start_time))
+            .collect();
+        let tx_progress = tx_done.clone();
+        let result = kill_pids_batch_reporting(
+            &refs,
+            KillOptions::new(force, allow_other_users),
+            |progress| {
+                let _ = tx_progress.send(Msg::KillProgress(progress));
+            },
+        );
+        guard.armed = false;
+        let _ = tx_done.send(Msg::KillFinished(result));
+    });
+}
+
+fn unknown_process(pid: u32) -> ProcessInfo {
+    ProcessInfo {
+        pid,
+        ppid: 0,
+        name: "?".into(),
+        cpu: 0.0,
+        memory_bytes: 0,
+        ports: Vec::new(),
+        command: None,
+        argv: Vec::new(),
+        cwd: None,
+        run_time_secs: 0,
+        start_time: 0,
+        is_zombie: false,
+    }
+}
+
+fn finish_kill(app: &mut App, result: KillResult<Vec<(u32, KillOutcome)>>) {
+    app.kill_in_progress = false;
+    let Some(job) = app.inflight_kill.take() else {
+        return;
+    };
+    let outcomes = match result {
+        Ok(outcomes) => outcomes,
+        Err(err) => {
+            app.status = format!("Kill failed: {err}");
+            app.mark_dirty();
+            return;
+        }
+    };
 
     let mut killed = 0;
     let mut results = Vec::new();
-    for ((pid, name, _), (_, outcome)) in targets.into_iter().zip(outcomes) {
-        let info = app.processes.iter().find(|p| p.pid == pid);
-        let ports = info.map(|p| p.ports.clone()).unwrap_or_default();
-        let mem = info.map(|p| p.memory_bytes).unwrap_or(0);
-
-        let signal = if force && matches!(outcome, KillOutcome::ForceKilled) {
+    for (process, (_, outcome)) in job.targets.into_iter().zip(outcomes) {
+        let signal = if job.force && matches!(outcome, KillOutcome::ForceKilled) {
             KillSignal::Kill
         } else {
             KillSignal::Term
         };
         record_history(entry_for_process(
-            pid,
-            &name,
-            ports.clone(),
+            process.pid,
+            &process.name,
+            process.ports.clone(),
             signal,
             outcome.to_string(),
-            info,
+            Some(&process),
         ));
-        let result = crate::report::KillResult::new(mem, ports, outcome);
-        if result.is_success() {
+        let report = crate::report::KillResult::new(process.memory_bytes, process.ports, outcome);
+        if report.is_success() {
             killed += 1;
         }
-        results.push(result);
+        results.push(report);
     }
 
     app.refresh();
     if let Ok(ports) = listening_ports_cached(false) {
         app.apply_ports(&ports);
     }
-    let kind = if tree { "tree " } else { "" };
+    let kind = if job.tree { "tree " } else { "" };
     let freed = crate::report::freed_bytes_from_results(&results);
     let released = crate::report::released_ports(&results);
     let mb = freed as f64 / (1024.0 * 1024.0);
@@ -510,7 +683,7 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) {
     } else {
         let list = released
             .iter()
-            .map(|p| format!(":{p}"))
+            .map(|port| format!(":{port}"))
             .collect::<Vec<_>>()
             .join(", ");
         format!("; ports {list}")
@@ -532,6 +705,7 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) {
     app.status = format!(
         "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
     );
+    app.mark_dirty();
     let _ = io::Write::flush(&mut io::stdout());
 }
 
@@ -573,7 +747,7 @@ mod tests {
 
     use super::{install_terminal_panic_hook, run_event_loop, EventSource, TerminalGuard};
     use crate::error::SweeperError;
-    use crate::process::kill::set_kill_hook;
+    use crate::process::kill::{set_kill_hook, set_term_wait_hook, KillOutcome};
     use crate::process::ProcessInfo;
     use crate::tui::App;
 
@@ -582,6 +756,7 @@ mod tests {
     impl Drop for ClearKillHook {
         fn drop(&mut self) {
             set_kill_hook(None);
+            set_term_wait_hook(None);
         }
     }
 
@@ -612,13 +787,29 @@ mod tests {
     struct ScriptedEvents {
         events: VecDeque<Event>,
         idle_polls: u32,
+        /// When set, `y` starts a kill whose wait blocks until this flag is set.
+        release_wait: Option<Arc<AtomicBool>>,
+        saw_progress: bool,
     }
 
     impl EventSource for ScriptedEvents {
         fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if self.release_wait.is_some() {
+                let status = super::test_status();
+                if status.contains("Waiting") {
+                    self.saw_progress = true;
+                    if let Some(flag) = &self.release_wait {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }
+                if self.events.is_empty() && self.saw_progress && status.contains("Killed") {
+                    self.events.push_back(press(KeyCode::Char('q')));
+                }
+            }
             if self.events.is_empty() {
                 self.idle_polls += 1;
-                if self.idle_polls > 2 {
+                let limit = if self.release_wait.is_some() { 80 } else { 2 };
+                if self.idle_polls > limit {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "event loop did not stop",
@@ -693,6 +884,8 @@ mod tests {
                 press(KeyCode::Char('q')),
             ]),
             idle_polls: 0,
+            release_wait: None,
+            saw_progress: false,
         };
 
         let result = run_event_loop(&mut terminal, &mut app, &rx, &tx, &mut events);
@@ -804,5 +997,84 @@ mod tests {
     fn panic_hook_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    #[test]
+    fn kill_wait_runs_off_the_ui_thread_and_shows_progress() {
+        let _lock = crate::process::kill::lock_kill_hooks_for_test();
+        let _clear = ClearKillHook;
+        let _ = super::take_test_statuses();
+        let release = Arc::new(AtomicBool::new(false));
+        let batches = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&batches);
+        set_kill_hook(Some(Box::new(|_, _, _| Ok(KillOutcome::Terminated))));
+        set_term_wait_hook(Some(Box::new({
+            let release = Arc::clone(&release);
+            move |count| {
+                seen.lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .push(count);
+                let started = std::time::Instant::now();
+                while !release.load(Ordering::SeqCst) {
+                    if started.elapsed() > Duration::from_secs(3) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        })));
+
+        let processes = vec![
+            fixture_at(2_100_000_011),
+            fixture_at(2_100_000_012),
+            fixture_at(2_100_000_013),
+        ];
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::with_processes(processes);
+        app.allow_other_users = true;
+        app.selected
+            .extend([2_100_000_011, 2_100_000_012, 2_100_000_013]);
+        let (tx, rx) = mpsc::channel();
+        let mut events = ScriptedEvents {
+            events: VecDeque::from([press(KeyCode::Char('k')), press(KeyCode::Char('y'))]),
+            idle_polls: 0,
+            release_wait: Some(Arc::clone(&release)),
+            saw_progress: false,
+        };
+
+        let result = run_event_loop(&mut terminal, &mut app, &rx, &tx, &mut events);
+
+        assert!(result.is_ok(), "event loop failed: {result:?}");
+        assert!(
+            events.saw_progress,
+            "UI thread never drew progress while the wait was still running; statuses: {:?}",
+            super::take_test_statuses()
+        );
+        let statuses = super::take_test_statuses();
+        let waiting = statuses
+            .iter()
+            .position(|status| status.contains("Waiting"));
+        let killed = statuses.iter().position(|status| status.contains("Killed"));
+        assert!(
+            waiting.is_some() && killed.is_some() && waiting < killed,
+            "progress should be drawn before the kill finishes: {statuses:?}"
+        );
+        assert_eq!(
+            batches
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .as_slice(),
+            &[3],
+            "one wait for the whole selection"
+        );
+        assert!(app.status.contains("Killed 3"), "status: {}", app.status);
+        assert!(buffer_text(&terminal).contains("Killed 3"));
+    }
+
+    fn fixture_at(pid: u32) -> ProcessInfo {
+        let mut process = fixture_proc();
+        process.pid = pid;
+        process
     }
 }
