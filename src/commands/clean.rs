@@ -1,6 +1,6 @@
 use crate::clean::{
     apply_excludes, confidence_level, format_age, format_command_snippet, format_reasons_display,
-    propose_leftovers, summarize, zombie_notices, CleanSummary, ZombieNotice,
+    propose_leftovers, summarize, zombie_notices, CleanSummary, Reason, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
@@ -440,12 +440,7 @@ pub fn format_candidate_block(c: &crate::clean::CleanCandidate) -> String {
             .collect::<Vec<_>>()
             .join(",")
     };
-    let stack = c
-        .reasons
-        .iter()
-        .find(|r| r.starts_with("stack:"))
-        .map(|r| r.strip_prefix("stack:").unwrap_or(r))
-        .unwrap_or("-");
+    let stack = c.reasons.iter().find_map(Reason::stack_name).unwrap_or("-");
     let mut out = String::new();
     writeln!(
         out,

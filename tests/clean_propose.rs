@@ -1,6 +1,6 @@
 use sweeper::clean::{
     apply_excludes, confidence_level, propose_leftovers, propose_leftovers_for, zombie_notices,
-    zombie_notices_for, CleanCandidate, InitProcess, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
+    zombie_notices_for, CleanCandidate, InitProcess, Reason, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
 };
 use sweeper::commands::clean::format_candidate_block;
 use sweeper::ProcessInfo;
@@ -161,11 +161,11 @@ fn exclude_filters_by_name() {
     let cands = vec![
         CleanCandidate {
             process: proc(1, 1, "node", 0.0, 60, vec![], None),
-            reasons: vec!["orphan-ppid".into()],
+            reasons: vec![Reason::OrphanPpid],
         },
         CleanCandidate {
             process: proc(2, 1, "python3", 0.0, 60, vec![], None),
-            reasons: vec!["orphan-ppid".into()],
+            reasons: vec![Reason::OrphanPpid],
         },
     ];
     let out = apply_excludes(cands, &["python".into()]);
@@ -177,7 +177,7 @@ fn exclude_filters_by_name() {
 fn exclude_filters_by_pid() {
     let cands = vec![CleanCandidate {
         process: proc(1513, 1, "node", 0.0, 60, vec![3000], None),
-        reasons: vec!["listening".into()],
+        reasons: vec![Reason::Listening],
     }];
     let out = apply_excludes(cands, &["1513".into()]);
     assert!(out.is_empty());
@@ -195,7 +195,7 @@ fn exclude_filters_by_command() {
             vec![],
             Some("node ./node_modules/.bin/vite"),
         ),
-        reasons: vec!["orphan-ppid".into()],
+        reasons: vec![Reason::OrphanPpid],
     }];
     let out = apply_excludes(cands, &["vite".into()]);
     assert!(out.is_empty());

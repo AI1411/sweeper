@@ -1,7 +1,7 @@
 //! CLI text must not carry terminal controls from process-controlled fields.
 //! `--json` keeps those bytes and lets serde escape them.
 
-use sweeper::clean::{CleanCandidate, ZombieNotice};
+use sweeper::clean::{CleanCandidate, Reason, ZombieNotice};
 use sweeper::commands::clean::{format_candidate_block, format_zombie_notices};
 use sweeper::commands::ports_list::format_ports_table;
 use sweeper::commands::select::format_process_row;
@@ -85,7 +85,7 @@ fn clean_block_sanitizes_name_and_command() {
     no_color();
     let candidate = CleanCandidate {
         process: proc(CLEAR_SCREEN, Some("node \u{1b}[2J server"), None),
-        reasons: vec!["listening".into()],
+        reasons: vec![Reason::Listening],
     };
     let block = format_candidate_block(&candidate);
     assert_no_controls(&block);

@@ -1,4 +1,6 @@
-use sweeper::clean::{confidence_level, format_reasons_display, CleanCandidate, CleanSummary};
+use sweeper::clean::{
+    confidence_level, format_reasons_display, CleanCandidate, CleanSummary, Reason,
+};
 use sweeper::commands::clean::{format_candidate_block, format_summary_lines};
 use sweeper::commands::ports_list::format_ports_table;
 use sweeper::process::kill::KillOutcome;
@@ -43,7 +45,7 @@ fn golden_clean_confidence_sorted_blocks() {
     setup_no_color();
     let stale = CleanCandidate {
         process: fixture_proc(),
-        reasons: vec!["stack:vite".into(), "stale-server".into()],
+        reasons: vec![Reason::Stack("vite".into()), Reason::StaleServer],
     };
     let mut idle = fixture_proc();
     idle.pid = 2201;
@@ -52,7 +54,7 @@ fn golden_clean_confidence_sorted_blocks() {
     idle.run_time_secs = 45 * 60;
     let idle = CleanCandidate {
         process: idle,
-        reasons: vec!["stack:bun".into(), "idle-listener".into()],
+        reasons: vec![Reason::Stack("bun".into()), Reason::IdleListener],
     };
     assert_eq!(confidence_level(&stale), "high");
     assert_eq!(confidence_level(&idle), "medium");
@@ -69,7 +71,7 @@ fn golden_clean_reasons_display() {
     setup_no_color();
     let candidate = CleanCandidate {
         process: fixture_proc(),
-        reasons: vec!["stale-server".into(), "orphan-parent".into()],
+        reasons: vec![Reason::StaleServer, Reason::OrphanParent],
     };
     let lines = format_reasons_display(&candidate);
     golden_compare("clean_reasons", &lines.join("\n"));
