@@ -11,7 +11,7 @@ pub struct ProcessSnapshot {
 
 impl ProcessSnapshot {
     pub fn new() -> Self {
-        let mut sys = System::new_all();
+        let mut sys = System::new_all().expect("sysinfo failed to initialize");
         sys.refresh_processes(ProcessesToUpdate::All, true);
         Self { sys }
     }
@@ -108,10 +108,11 @@ pub fn list_processes() -> Vec<ProcessInfo> {
     sorted_process_list(&sample_system(false))
 }
 
-/// List processes with CPU usage sampled across two refreshes.
+/// List processes with CPU usage sampled across a baseline and a later refresh.
 ///
-/// The measured refreshes are at least [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`]
-/// apart, which is the shortest gap sysinfo can turn into a usage percentage.
+/// The refresh before the gap only records CPU times. The measured refreshes
+/// are at least [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`] apart, which is the
+/// shortest gap sysinfo can turn into a usage percentage.
 pub fn list_processes_with_cpu() -> Vec<ProcessInfo> {
     sorted_process_list(&sample_system(true))
 }
@@ -129,14 +130,14 @@ fn cpu_sample_interval() -> std::time::Duration {
 }
 
 fn sample_system_with(measure_cpu: bool, pause: impl FnOnce(std::time::Duration)) -> System {
-    let mut sys = System::new();
+    let mut sys = System::new().expect("sysinfo failed to initialize");
     let kind = ProcessRefreshKind::everything();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     if measure_cpu {
-        // macOS creates the process entry on the first refresh and only stores
-        // CPU times on the next one, so a percentage needs one more refresh
-        // after the baseline. Linux already stored that baseline above.
-        #[cfg(target_os = "macos")]
+        // The first refresh only records CPU times. sysinfo leaves usage at 0
+        // until a later refresh has a previous sample, and it ignores a gap
+        // that is not strictly longer than `MINIMUM_CPU_UPDATE_INTERVAL`.
+        // Take that baseline, wait, then read the percentage.
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         pause(cpu_sample_interval());
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);

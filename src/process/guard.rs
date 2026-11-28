@@ -150,7 +150,7 @@ pub fn ancestors_from(start: u32, parent_of: impl Fn(u32) -> Option<u32>) -> Has
 }
 
 fn process_index() -> (HashMap<u32, u32>, HashMap<u32, u32>) {
-    let mut system = System::new();
+    let mut system = System::new().expect("sysinfo failed to initialize");
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
