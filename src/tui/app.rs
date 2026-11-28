@@ -24,12 +24,8 @@ pub struct PendingKill {
     pub tree: bool,
 }
 
-/// Targets for a kill whose wait is running off the UI thread.
-pub struct InflightKill {
-    pub targets: Vec<ProcessInfo>,
-    pub force: bool,
-    pub tree: bool,
-}
+/// Marker that a confirmed kill is running off the UI thread.
+pub struct InflightKill;
 
 pub struct App {
     pub processes: Vec<ProcessInfo>,

@@ -5,8 +5,8 @@ use crate::process::ProcessInfo;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
-use super::kill_flow::{run_kill_confirmation, ForcePrompt, KillConfirm};
 use super::select::{print_name_match_table, ParseHigh};
+use crate::kill_flow::{run_kill_confirmation, ForcePrompt, KillConfirm};
 
 pub fn run_name(
     query: &str,

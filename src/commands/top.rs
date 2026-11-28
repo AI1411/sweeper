@@ -1,12 +1,11 @@
+use crate::kill_flow::{execute_cli, ForcePrompt, PlannedKill};
 use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
-use crate::report;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
 use super::confirm::{confirm, read_terminal_line};
-use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 
 const TOP_NEEDS_TTY: &str = "\
 sw top kill selection requires a terminal. --yes does not pick a rank. \
@@ -81,19 +80,13 @@ pub fn run_top(
         return Ok(());
     }
 
-    let specs: Vec<(u32, &str, u64)> = targets
-        .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
-        .collect();
-    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
-        confirm_force(ForcePrompt::PidStillAlive, pid)
-    })?;
-    let outcomes: Vec<_> = targets
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    report::print_kill_summary(&outcomes);
+    let planned: Vec<PlannedKill> = targets.into_iter().map(PlannedKill::new).collect();
+    execute_cli(
+        &planned,
+        force,
+        allow_other_users,
+        ForcePrompt::PidStillAlive,
+    )?;
     Ok(())
 }
 

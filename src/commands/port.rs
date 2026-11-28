@@ -7,8 +7,8 @@ use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
 use crate::style;
 
-use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 use super::select::{confirm_or_pick, format_process_header, format_process_row, ParseHigh};
+use crate::kill_flow::{execute_cli, ForcePrompt, PlannedKill};
 
 #[derive(Debug, Clone)]
 struct PortTarget {
@@ -181,22 +181,10 @@ pub fn run_ports(
         root_pids
     };
 
-    let processes: Vec<ProcessInfo> = kill_pids
+    let planned: Vec<PlannedKill> = kill_pids
         .iter()
-        .map(|&pid| process_for_port_kill(pid, &procs, &targets))
+        .map(|&pid| PlannedKill::new(process_for_port_kill(pid, &procs, &targets)))
         .collect();
-    let specs: Vec<(u32, &str, u64)> = processes
-        .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
-        .collect();
-    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
-        confirm_force(ForcePrompt::Short, pid)
-    })?;
-    let outcomes: Vec<_> = processes
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    crate::report::print_kill_summary(&outcomes);
+    execute_cli(&planned, force, allow_other_users, ForcePrompt::Short)?;
     Ok(())
 }
