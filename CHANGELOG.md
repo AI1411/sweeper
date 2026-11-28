@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- A name together with a port (`sw node :3000`), or more than one name (`sw node python`), is a usage error (exit 2). Sweeper no longer keeps the first name and drops the rest.
 - `sw ""` and whitespace-only name queries exit with a usage error instead of matching every process. Name search also skips the running `sw` process and its ancestors.
 - `sw <name>` selects exact, prefix, and substring matches on the process name, plus command-line substrings. Subsequence matches stay in the TUI search only. Command-line-only rows are marked `cmd`.
 - CLI kill flows share an inspect-then-select loop: numbered rows show port and project, then `all` / `1-3` / `high` / `q`.
