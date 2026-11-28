@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use crate::commands::confirm::confirm;
+use crate::process::list::{name_match_reason, NameMatchReason};
 use crate::process::ProcessInfo;
 use crate::style;
 
@@ -136,6 +137,47 @@ pub fn print_process_table(items: &[ProcessInfo]) {
     for (i, p) in items.iter().enumerate() {
         println!("{}", format_process_row(i + 1, p));
     }
+}
+
+/// Table for `sw <name>`. When any row matched only through the command line,
+/// a MATCH column marks those rows `cmd` and name matches `name`.
+pub fn format_name_match_table(query: &str, items: &[ProcessInfo]) -> String {
+    let show_match = items.iter().any(|p| {
+        name_match_reason(query, &p.name, p.command.as_deref()) == NameMatchReason::Command
+    });
+    let mut lines = Vec::with_capacity(items.len() + 1);
+    if show_match {
+        lines.push(format!(
+            "{}  {}",
+            format_process_header(),
+            style::header(pad("MATCH", 5))
+        ));
+    } else {
+        lines.push(format_process_header());
+    }
+    for (i, p) in items.iter().enumerate() {
+        let row = format_process_row(i + 1, p);
+        if show_match {
+            let label = match name_match_reason(query, &p.name, p.command.as_deref()) {
+                NameMatchReason::Name => "name",
+                NameMatchReason::Command => "cmd",
+                NameMatchReason::None => "-",
+            };
+            let painted = if label == "cmd" {
+                style::warn(pad(label, 5))
+            } else {
+                style::dim(pad(label, 5))
+            };
+            lines.push(format!("{row}  {painted}"));
+        } else {
+            lines.push(row);
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn print_name_match_table(query: &str, items: &[ProcessInfo]) {
+    println!("{}", format_name_match_table(query, items));
 }
 
 fn format_ports(ports: &[u16]) -> String {

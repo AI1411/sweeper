@@ -1,5 +1,5 @@
 use sweeper::commands::select::{
-    format_process_header, format_process_row, parse_selection, ParseHigh,
+    format_name_match_table, format_process_header, format_process_row, parse_selection, ParseHigh,
 };
 use sweeper::process::ProcessInfo;
 
@@ -80,6 +80,50 @@ fn parse_invalid() {
     assert_eq!(parse_selection("0,1", 2, ParseHigh::None), None);
     assert_eq!(parse_selection("99", 2, ParseHigh::None), None);
     assert_eq!(parse_selection("3-1", 3, ParseHigh::None), None);
+}
+
+fn proc_with_cmd(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
+    ProcessInfo {
+        command: command.map(str::to_string),
+        ..proc(pid, name, vec![], None)
+    }
+}
+
+#[test]
+fn name_match_table_marks_command_line_only_rows() {
+    std::env::set_var("NO_COLOR", "1");
+    let items = vec![
+        proc_with_cmd(1, "node", Some("node server.js")),
+        proc_with_cmd(2, "ruby", Some("/app/node_modules/.bin/webpack")),
+        proc_with_cmd(3, "python", Some("python manage.py")),
+    ];
+    let table = format_name_match_table("node", &items);
+    assert!(table.contains("MATCH"), "{table}");
+    let ruby = table
+        .lines()
+        .find(|line| line.contains("ruby"))
+        .unwrap_or("");
+    let node = table
+        .lines()
+        .find(|line| line.contains("node"))
+        .unwrap_or("");
+    let python = table
+        .lines()
+        .find(|line| line.contains("python"))
+        .unwrap_or("");
+    assert!(node.contains("name"), "{table}");
+    assert!(ruby.contains("cmd"), "{table}");
+    assert!(!python.contains("cmd"), "{table}");
+    assert!(!python.contains("name"), "{table}");
+}
+
+#[test]
+fn name_match_table_omits_match_column_without_command_hits() {
+    std::env::set_var("NO_COLOR", "1");
+    let items = vec![proc_with_cmd(1, "node", Some("node server.js"))];
+    let table = format_name_match_table("node", &items);
+    assert!(!table.contains("MATCH"), "{table}");
+    assert!(!table.contains("cmd"), "{table}");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::report;
 use crate::style;
 
 use super::confirm::confirm;
-use super::select::{confirm_or_pick, print_process_table, ParseHigh};
+use super::select::{confirm_or_pick, print_name_match_table, ParseHigh};
 
 pub fn run_name(query: &str, force: bool, tree: bool, dry_run: bool) -> anyhow::Result<()> {
     let mut matches = find_by_name_fuzzy(query);
@@ -35,7 +35,7 @@ pub fn run_name(query: &str, force: bool, tree: bool, dry_run: bool) -> anyhow::
             String::new()
         }
     );
-    print_process_table(&targets);
+    print_name_match_table(query, &targets);
     let total: u64 = targets.iter().map(|p| p.memory_bytes).sum();
     println!(
         "\n{} {}",
