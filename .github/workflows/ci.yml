@@ -29,6 +29,27 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read declared rust-version
+        id: msrv
+        run: |
+          version="$(sed -n 's/^rust-version = "\([^"]*\)"/\1/p' Cargo.toml)"
+          if [ -z "$version" ]; then
+            echo "Cargo.toml does not set rust-version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test on declared MSRV
+        run: cargo test --locked --all-targets
+
   lint:
     name: Lint (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
