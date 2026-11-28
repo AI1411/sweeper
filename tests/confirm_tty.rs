@@ -18,12 +18,15 @@ fn run_sw(args: &[&str], piped: Option<&[u8]>) -> std::process::Output {
             let mut child = command
                 .spawn()
                 .unwrap_or_else(|err| panic!("spawn sw: {err}"));
-            child
-                .stdin
-                .take()
-                .expect("stdin")
-                .write_all(bytes)
-                .expect("write stdin");
+            // Listings exit without reading stdin, so the pipe can close
+            // before this write finishes. That is the command ignoring stdin.
+            let mut stdin = child.stdin.take().expect("stdin");
+            match stdin.write_all(bytes) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(err) => panic!("write stdin: {err}"),
+            }
+            drop(stdin);
             child.wait_with_output()
         }
     };
