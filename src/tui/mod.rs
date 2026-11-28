@@ -10,11 +10,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crossterm::cursor::Show;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
+use ratatui::backend::Backend;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
 
@@ -30,13 +32,86 @@ enum Msg {
     Resources(Box<crate::tui::resources::ResourceSnapshot>),
 }
 
-pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
-    enable_raw_mode()?;
-    let mut stdout = stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+/// Restores the terminal when dropped, so a `?` after raw mode is enabled cannot skip cleanup.
+struct TerminalGuard<F: FnOnce()> {
+    restore: Option<F>,
+}
 
+impl TerminalGuard<fn()> {
+    fn armed() -> Self {
+        Self::with_restore(restore_terminal)
+    }
+}
+
+impl<F: FnOnce()> TerminalGuard<F> {
+    fn with_restore(restore: F) -> Self {
+        Self {
+            restore: Some(restore),
+        }
+    }
+}
+
+impl<F: FnOnce()> Drop for TerminalGuard<F> {
+    fn drop(&mut self) {
+        if let Some(restore) = self.restore.take() {
+            restore();
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESTORE_OVERRIDE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        std::cell::RefCell::new(None);
+}
+
+fn restore_terminal() {
+    #[cfg(test)]
+    if RESTORE_OVERRIDE.with(|slot| {
+        if let Some(restore) = slot.borrow_mut().take() {
+            restore();
+            true
+        } else {
+            false
+        }
+    }) {
+        return;
+    }
+
+    // Each step is attempted on its own so one failure cannot skip the rest.
+    // A second restore (panic hook, then `Drop`) is quiet when raw mode is already off.
+    if crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
+        if let Err(err) = disable_raw_mode() {
+            eprintln!("Failed to restore terminal: {err}");
+        }
+    }
+    if let Err(err) = execute!(stdout(), LeaveAlternateScreen, Show) {
+        eprintln!("Failed to restore terminal: {err}");
+    }
+}
+
+/// Restores the terminal, then runs the previous hook so the panic message is readable.
+fn install_terminal_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal();
+        previous(info);
+    }));
+}
+
+pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
+    install_terminal_panic_hook();
+    enable_raw_mode()?;
+    let _guard = TerminalGuard::armed();
+    execute!(stdout(), EnterAlternateScreen)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+    run_session(&mut terminal, allow_other_users)
+}
+
+fn run_session<B: Backend>(
+    terminal: &mut Terminal<B>,
+    allow_other_users: bool,
+) -> anyhow::Result<()> {
     let snapshot = ProcessSnapshot::new();
     let mut app = App::new(snapshot);
     app.allow_other_users = allow_other_users;
@@ -44,7 +119,33 @@ pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel();
     spawn_port_loader(tx.clone());
     spawn_resource_loader(tx.clone());
+    run_event_loop(terminal, &mut app, &rx, &tx, &mut CrosstermEvents)
+}
 
+trait EventSource {
+    fn poll(&mut self, timeout: Duration) -> io::Result<bool>;
+    fn read(&mut self) -> io::Result<Event>;
+}
+
+struct CrosstermEvents;
+
+impl EventSource for CrosstermEvents {
+    fn poll(&mut self, timeout: Duration) -> io::Result<bool> {
+        event::poll(timeout)
+    }
+
+    fn read(&mut self) -> io::Result<Event> {
+        event::read()
+    }
+}
+
+fn run_event_loop<B: Backend, E: EventSource>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    rx: &mpsc::Receiver<Msg>,
+    tx: &mpsc::Sender<Msg>,
+    events: &mut E,
+) -> anyhow::Result<()> {
     let tick_rate = Duration::from_millis(250);
     let mut last_tick = Instant::now();
     let data_refresh_rate = Duration::from_secs(tui_data_refresh_secs());
@@ -52,7 +153,7 @@ pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
     let mut last_data_refresh = Instant::now();
     let mut last_port_refresh = Instant::now();
 
-    let result = loop {
+    loop {
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 Msg::Ports(ports) => {
@@ -65,20 +166,20 @@ pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
         }
 
         if app.dirty {
-            terminal.draw(|frame| ui::draw(frame, &mut app))?;
+            terminal.draw(|frame| ui::draw(frame, app))?;
             app.clear_dirty();
         }
 
         let timeout = tick_rate.saturating_sub(last_tick.elapsed());
-        if event::poll(timeout)? {
-            match event::read()? {
+        if events.poll(timeout)? {
+            match events.read()? {
                 Event::Key(key) => {
                     if key.kind != KeyEventKind::Press {
                         continue;
                     }
                     app.mark_dirty();
-                    if handle_key(&mut app, key, &tx, &mut terminal)? {
-                        break Ok(());
+                    if handle_key(app, key, tx, terminal)? {
+                        break;
                     }
                 }
                 Event::Resize(_, _) => {
@@ -108,14 +209,10 @@ pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
         }
 
         if app.should_quit {
-            break Ok(());
+            break;
         }
-    };
-
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    result
+    }
+    Ok(())
 }
 
 fn tui_data_refresh_secs() -> u64 {
@@ -139,11 +236,11 @@ fn spawn_port_loader(tx: mpsc::Sender<Msg>) {
     });
 }
 
-fn handle_key(
+fn handle_key<B: Backend>(
     app: &mut App,
     key: KeyEvent,
     tx: &mpsc::Sender<Msg>,
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut Terminal<B>,
 ) -> anyhow::Result<bool> {
     if key.kind != KeyEventKind::Press {
         return Ok(false);
@@ -165,7 +262,7 @@ fn handle_key(
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(pending) = app.take_pending_kill() {
-                    kill_selection(app, pending.force, pending.tree)?;
+                    kill_selection(app, pending.force, pending.tree);
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -327,9 +424,9 @@ pub fn handle_key_event(app: &mut App, key: KeyEvent) -> bool {
     false
 }
 
-fn request_kill_preview(
+fn request_kill_preview<B: Backend>(
     app: &mut App,
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut Terminal<B>,
     force: bool,
     tree: bool,
 ) -> anyhow::Result<()> {
@@ -338,11 +435,11 @@ fn request_kill_preview(
     Ok(())
 }
 
-fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> {
+fn kill_selection(app: &mut App, force: bool, tree: bool) {
     let roots = app.pids_to_kill();
     if roots.is_empty() {
         app.status = "Nothing to kill".into();
-        return Ok(());
+        return;
     }
 
     let pids = if tree {
@@ -364,7 +461,14 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
         .iter()
         .map(|(pid, name, start_time)| (*pid, name.as_str(), *start_time))
         .collect();
-    let outcomes = kill_pids_batch(&target_refs, KillOptions::new(force, app.allow_other_users))?;
+    let outcomes =
+        match kill_pids_batch(&target_refs, KillOptions::new(force, app.allow_other_users)) {
+            Ok(outcomes) => outcomes,
+            Err(err) => {
+                app.status = format!("Kill failed: {err}");
+                return;
+            }
+        };
 
     let mut killed = 0;
     let mut results = Vec::new();
@@ -429,7 +533,6 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
         "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
     );
     let _ = io::Write::flush(&mut io::stdout());
-    Ok(())
 }
 
 fn run_reclaim(app: &mut App) -> anyhow::Result<()> {
@@ -451,4 +554,254 @@ fn run_reclaim(app: &mut App) -> anyhow::Result<()> {
     }
     let _ = io::Write::flush(&mut io::stdout());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    use super::{install_terminal_panic_hook, run_event_loop, EventSource, TerminalGuard};
+    use crate::error::SweeperError;
+    use crate::process::kill::set_kill_hook;
+    use crate::process::ProcessInfo;
+    use crate::tui::App;
+
+    struct ClearKillHook;
+
+    impl Drop for ClearKillHook {
+        fn drop(&mut self) {
+            set_kill_hook(None);
+        }
+    }
+
+    type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync>;
+
+    struct HookReset {
+        previous: Option<PanicHook>,
+    }
+
+    impl Drop for HookReset {
+        fn drop(&mut self) {
+            if let Some(previous) = self.previous.take() {
+                std::panic::set_hook(previous);
+            }
+        }
+    }
+
+    struct ClearRestoreOverride;
+
+    impl Drop for ClearRestoreOverride {
+        fn drop(&mut self) {
+            super::RESTORE_OVERRIDE.with(|slot| {
+                slot.borrow_mut().take();
+            });
+        }
+    }
+
+    struct ScriptedEvents {
+        events: VecDeque<Event>,
+        idle_polls: u32,
+    }
+
+    impl EventSource for ScriptedEvents {
+        fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if self.events.is_empty() {
+                self.idle_polls += 1;
+                if self.idle_polls > 2 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "event loop did not stop",
+                    ));
+                }
+                return Ok(false);
+            }
+            Ok(true)
+        }
+
+        fn read(&mut self) -> io::Result<Event> {
+            self.events
+                .pop_front()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "no scripted event"))
+        }
+    }
+
+    fn press(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn fixture_proc() -> ProcessInfo {
+        ProcessInfo {
+            pid: 2_000_000_123,
+            ppid: 1,
+            name: "fixture-worker".into(),
+            cpu: 0.0,
+            memory_bytes: 1024,
+            ports: vec![3000],
+            command: None,
+            cwd: None,
+            run_time_secs: 0,
+            start_time: 1_700_000_000,
+            is_zombie: false,
+        }
+    }
+
+    fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let area = *buffer.area();
+        let mut lines = Vec::new();
+        for y in 0..area.height {
+            let mut line = String::new();
+            for x in 0..area.width {
+                if let Some(cell) = buffer.cell((x, y)) {
+                    line.push_str(cell.symbol());
+                }
+            }
+            lines.push(line);
+        }
+        lines.join("\n")
+    }
+
+    #[test]
+    fn kill_hook_error_stays_on_status_line_and_does_not_end_the_loop() {
+        let _lock = crate::process::kill::lock_kill_hooks_for_test();
+        let _clear = ClearKillHook;
+        set_kill_hook(Some(Box::new(|pid, _, _| {
+            Err(SweeperError::Kill(pid, "EPERM".into()))
+        })));
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::with_processes(vec![fixture_proc()]);
+        app.allow_other_users = true;
+        let (tx, rx) = mpsc::channel();
+        let mut events = ScriptedEvents {
+            events: VecDeque::from([
+                press(KeyCode::Char('k')),
+                press(KeyCode::Char('y')),
+                press(KeyCode::Char('q')),
+            ]),
+            idle_polls: 0,
+        };
+
+        let result = run_event_loop(&mut terminal, &mut app, &rx, &tx, &mut events);
+
+        assert!(result.is_ok(), "kill error ended the loop: {result:?}");
+        assert!(
+            app.should_quit,
+            "loop stopped before the quit key; status: {}",
+            app.status
+        );
+        assert!(
+            app.status.contains("Kill failed"),
+            "status should show the kill error, got {}",
+            app.status
+        );
+        assert!(
+            app.status.contains("EPERM"),
+            "status should include the kill error, got {}",
+            app.status
+        );
+        let drawn = buffer_text(&terminal);
+        assert!(
+            drawn.contains("Kill failed"),
+            "status line was not drawn:\n{drawn}"
+        );
+    }
+
+    #[test]
+    fn terminal_guard_restores_when_scope_returns_error() {
+        let restored = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&restored);
+        let result: Result<(), &str> = (|| {
+            let _guard = TerminalGuard::with_restore(move || flag.store(true, Ordering::SeqCst));
+            Err("draw failed")?;
+            #[allow(unreachable_code)]
+            Ok(())
+        })();
+        assert!(result.is_err());
+        assert!(restored.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn terminal_guard_restores_when_scope_panics() {
+        let restored = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&restored);
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = TerminalGuard::with_restore(move || flag.store(true, Ordering::SeqCst));
+            panic!("event loop");
+        }));
+        assert!(caught.is_err());
+        assert!(restored.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn armed_terminal_guard_calls_restore_on_drop() {
+        let _clear = ClearRestoreOverride;
+        let restored = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&restored);
+        super::RESTORE_OVERRIDE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || flag.store(true, Ordering::SeqCst)));
+        });
+        {
+            let _guard = TerminalGuard::armed();
+        }
+        assert!(restored.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn panic_hook_restores_terminal_before_the_panic_message() {
+        let _hook_lock = panic_hook_lock();
+        let _clear = ClearRestoreOverride;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let harness = std::panic::take_hook();
+        let mut reset = HookReset {
+            previous: Some(harness),
+        };
+
+        let print_log = Arc::clone(&log);
+        std::panic::set_hook(Box::new(move |_| {
+            print_log
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push("print");
+        }));
+
+        let restore_log = Arc::clone(&log);
+        super::RESTORE_OVERRIDE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                restore_log
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .push("restore");
+            }));
+        });
+
+        install_terminal_panic_hook();
+        let caught = std::panic::catch_unwind(|| panic!("tui boom"));
+        if let Some(previous) = reset.previous.take() {
+            std::panic::set_hook(previous);
+        }
+
+        assert!(caught.is_err());
+        assert_eq!(
+            log.lock().unwrap_or_else(|err| err.into_inner()).as_slice(),
+            ["restore", "print"]
+        );
+    }
+
+    fn panic_hook_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
 }

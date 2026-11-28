@@ -27,7 +27,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.show_detail {
         constraints.push(Constraint::Length(5));
     }
-    constraints.push(Constraint::Length(3));
+    // Borders plus the help line and the status line.
+    constraints.push(Constraint::Length(4));
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints(constraints)
