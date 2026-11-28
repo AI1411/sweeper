@@ -3,13 +3,13 @@ use crate::clean::{
     propose_leftovers, summarize, zombie_notices, CleanSummary, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
-use crate::commands::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
 use crate::disk::collect_docker_disk_report;
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
     CleanZombieJson, ReclaimEstimateJson, ReclaimResultJson,
 };
+use crate::kill_flow::{execute_cli, ForcePrompt, PlannedKill};
 use crate::memory::{
     collect_memory_report, estimate_reclaim, execute_reclaim, format_bytes, format_estimate,
     format_reclaim_result, LiveReclaimBackend, ReclaimEstimate, ReclaimResult,
@@ -76,21 +76,11 @@ pub fn run_clean(
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
-    let chosen: Vec<&crate::process::ProcessInfo> =
-        to_kill.iter().map(|&idx| &proposals[idx].process).collect();
-    let specs: Vec<(u32, &str, u64)> = chosen
+    let planned: Vec<PlannedKill> = to_kill
         .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .map(|&idx| PlannedKill::new(proposals[idx].process.clone()))
         .collect();
-    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
-        confirm_force(ForcePrompt::Short, pid)
-    })?;
-    let outcomes: Vec<_> = chosen
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    crate::report::print_kill_summary(&outcomes);
+    let outcomes = execute_cli(&planned, force, allow_other_users, ForcePrompt::Short)?;
 
     let reclaim_result = try_post_clean_reclaim(reclaim_estimate.as_ref(), assume_yes)?;
     if reclaim_result.is_some() || outcomes.iter().any(|o| o.is_success()) {

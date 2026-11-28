@@ -1,14 +1,22 @@
+//! Shared kill flow for the CLI and the TUI.
+//!
+//! Callers hand over the processes they already chose. This module signals
+//! that list, offers a force prompt, records history, and reports through
+//! [`KillUi`]. This batch is the only production path that applies PID
+//! guards, re-checks process identity, and keeps a per-target signal error
+//! on that target. Commands and the TUI do not repeat those checks.
+
 use std::io::BufRead;
 
 use crate::history::{entry_for_process, record_history, KillSignal};
-use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
+use crate::process::kill::{kill_pids_batch_reporting, KillOptions, KillOutcome, TermWaitProgress};
 use crate::process::ProcessInfo;
 use crate::report::KillResult;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
-use super::confirm::confirm_read;
-use super::select::{confirm_or_pick_from, ParseHigh};
+use crate::commands::confirm::confirm_read;
+use crate::commands::select::{confirm_or_pick_from, ParseHigh};
 
 /// Wording of the per-process prompt after SIGTERM leaves a target alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,9 +27,152 @@ pub enum ForcePrompt {
     Short,
 }
 
+/// One process the caller has already chosen to signal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedKill {
+    pub process: ProcessInfo,
+}
+
+impl PlannedKill {
+    pub fn new(process: ProcessInfo) -> Self {
+        Self { process }
+    }
+}
+
+impl From<ProcessInfo> for PlannedKill {
+    fn from(process: ProcessInfo) -> Self {
+        Self::new(process)
+    }
+}
+
 pub struct TargetKill {
     pub outcome: KillOutcome,
     pub use_force: bool,
+}
+
+/// Prompting and reporting for one kill batch.
+///
+/// The CLI asks on stdin and prints a line per target. The TUI chooses force
+/// before the batch starts and paints progress on its status line.
+pub trait KillUi {
+    /// `true` escalates this SIGTERM survivor to SIGKILL.
+    fn confirm_force(&mut self, pid: u32) -> anyhow::Result<bool>;
+
+    /// SIGTERM wait progress. The CLI ignores it.
+    fn on_wait(&mut self, progress: TermWaitProgress) {
+        let _ = progress;
+    }
+
+    /// One target has a final outcome. History is already recorded.
+    fn report_target(&mut self, process: &ProcessInfo, kill: &TargetKill) {
+        let _ = (process, kill);
+    }
+
+    /// The batch finished. `results` lines up with the planned list.
+    fn report_summary(&mut self, results: &[KillResult]) {
+        let _ = results;
+    }
+}
+
+struct SharedRead<'a> {
+    is_terminal: bool,
+    reader: &'a mut dyn BufRead,
+}
+
+/// CLI prompts and stdout for [`execute_planned_kills`].
+pub struct CliKillUi<'a> {
+    prompt: ForcePrompt,
+    shared: Option<SharedRead<'a>>,
+}
+
+impl CliKillUi<'static> {
+    /// Each force prompt locks stdin on its own, matching `confirm_force`.
+    pub fn stdin(prompt: ForcePrompt) -> Self {
+        Self {
+            prompt,
+            shared: None,
+        }
+    }
+}
+
+impl<'a> CliKillUi<'a> {
+    /// One reader covers an earlier confirm and any force follow-up.
+    pub fn with_reader(
+        prompt: ForcePrompt,
+        is_terminal: bool,
+        reader: &'a mut dyn BufRead,
+    ) -> Self {
+        Self {
+            prompt,
+            shared: Some(SharedRead {
+                is_terminal,
+                reader,
+            }),
+        }
+    }
+}
+
+impl KillUi for CliKillUi<'_> {
+    fn confirm_force(&mut self, pid: u32) -> anyhow::Result<bool> {
+        let prompt = self.prompt;
+        if let Some(shared) = self.shared.as_mut() {
+            confirm_force_from(prompt, pid, shared.is_terminal, shared.reader)
+        } else {
+            confirm_force(prompt, pid)
+        }
+    }
+
+    fn report_target(&mut self, process: &ProcessInfo, kill: &TargetKill) {
+        println!(
+            "{}",
+            format_kill_line(&process.name, process.pid, kill.outcome)
+        );
+    }
+
+    fn report_summary(&mut self, results: &[KillResult]) {
+        crate::report::print_kill_summary(results);
+    }
+}
+
+/// TUI status after a batch. Skipped, reused, and permission-denied targets
+/// stay out of the killed count and are named on the status line.
+pub fn format_tui_kill_status(tree: bool, results: &[KillResult]) -> String {
+    let killed = results.iter().filter(|result| result.is_success()).count();
+    let kind = if tree { "tree " } else { "" };
+    let freed = crate::report::freed_bytes_from_results(results);
+    let released = crate::report::released_ports(results);
+    let mb = freed as f64 / (1024.0 * 1024.0);
+    let ports_hint = if released.is_empty() {
+        String::new()
+    } else {
+        let list = released
+            .iter()
+            .map(|port| format!(":{port}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("; ports {list}")
+    };
+    let skipped: Vec<String> = results
+        .iter()
+        .filter_map(|result| match result.outcome {
+            KillOutcome::SkippedProtected(_)
+            | KillOutcome::AlreadyGone
+            | KillOutcome::PermissionDenied => Some(result.outcome.to_string()),
+            _ => None,
+        })
+        .collect();
+    let skip_hint = if skipped.is_empty() {
+        String::new()
+    } else {
+        format!("; skipped {}", skipped.join(", "))
+    };
+    format!(
+        "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
+    )
+}
+
+pub fn format_kill_failure(err: &impl std::fmt::Display) -> String {
+    format!("Kill failed: {err}")
 }
 
 pub fn confirm_force(prompt: ForcePrompt, pid: u32) -> anyhow::Result<bool> {
@@ -81,44 +232,107 @@ pub fn run_kill_confirmation(
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
-    let chosen_targets: Vec<&ProcessInfo> = chosen.iter().map(|&idx| &targets[idx]).collect();
-    let specs: Vec<(u32, &str, u64)> = chosen_targets
+    let planned: Vec<PlannedKill> = chosen
         .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
+        .map(|&idx| PlannedKill::new(targets[idx].clone()))
         .collect();
-    let kills = kill_outcomes(&specs, opts.force, opts.allow_other_users, |pid| {
-        confirm_force_from(opts.force_prompt, pid, opts.is_terminal, reader)
-    })?;
-    let outcomes: Vec<_> = chosen_targets
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    crate::report::print_kill_summary(&outcomes);
+    let mut ui = CliKillUi::with_reader(opts.force_prompt, opts.is_terminal, reader);
+    execute_planned_kills(&planned, opts.force, opts.allow_other_users, &mut ui)?;
     Ok(())
+}
+
+/// Signal `planned`, then record history and report each result.
+///
+/// The batch applies PID guards and re-checks name and start time before
+/// every signal. A per-target `ESRCH` or `EPERM` stays in that target's
+/// outcome; later targets are still signaled. A hard error returns before
+/// any history row is written.
+pub fn execute_planned_kills(
+    planned: &[PlannedKill],
+    force: bool,
+    allow_other_users: bool,
+    ui: &mut impl KillUi,
+) -> anyhow::Result<Vec<KillResult>> {
+    let specs: Vec<(u32, &str, u64)> = planned
+        .iter()
+        .map(|item| {
+            (
+                item.process.pid,
+                item.process.name.as_str(),
+                item.process.start_time,
+            )
+        })
+        .collect();
+    let kills = signal_targets(&specs, force, allow_other_users, ui)?;
+    let mut results = Vec::with_capacity(planned.len());
+    for (item, kill) in planned.iter().zip(&kills) {
+        let result = record_result(&item.process, kill);
+        ui.report_target(&item.process, kill);
+        results.push(result);
+    }
+    ui.report_summary(&results);
+    Ok(results)
+}
+
+/// CLI entry: stdin force prompts, one line per target, then the summary.
+pub fn execute_cli(
+    planned: &[PlannedKill],
+    force: bool,
+    allow_other_users: bool,
+    prompt: ForcePrompt,
+) -> anyhow::Result<Vec<KillResult>> {
+    let mut ui = CliKillUi::stdin(prompt);
+    execute_planned_kills(planned, force, allow_other_users, &mut ui)
 }
 
 /// SIGTERM every confirmed target, wait once, then SIGKILL the survivors the
 /// caller agrees to force in one follow-up batch.
-pub fn kill_outcomes(
+#[cfg(test)]
+fn kill_outcomes(
     targets: &[(u32, &str, u64)],
     force: bool,
     allow_other_users: bool,
-    mut ask_force: impl FnMut(u32) -> anyhow::Result<bool>,
+    ask_force: impl FnMut(u32) -> anyhow::Result<bool>,
 ) -> anyhow::Result<Vec<TargetKill>> {
-    let mut outcomes = kill_pids_batch(targets, KillOptions::new(force, allow_other_users))?;
+    struct Answers<F>(F);
+    impl<F> KillUi for Answers<F>
+    where
+        F: FnMut(u32) -> anyhow::Result<bool>,
+    {
+        fn confirm_force(&mut self, pid: u32) -> anyhow::Result<bool> {
+            (self.0)(pid)
+        }
+    }
+    signal_targets(targets, force, allow_other_users, &mut Answers(ask_force))
+}
+
+fn signal_targets(
+    targets: &[(u32, &str, u64)],
+    force: bool,
+    allow_other_users: bool,
+    ui: &mut impl KillUi,
+) -> anyhow::Result<Vec<TargetKill>> {
+    let mut outcomes = kill_pids_batch_reporting(
+        targets,
+        KillOptions::new(force, allow_other_users),
+        |progress| ui.on_wait(progress),
+    )?;
     let mut forced = vec![force; outcomes.len()];
     if !force {
         let mut again: Vec<(usize, (u32, &str, u64))> = Vec::new();
         for (index, (pid, outcome)) in outcomes.iter().enumerate() {
-            if *outcome == KillOutcome::StillAlive && ask_force(*pid)? {
+            if *outcome == KillOutcome::StillAlive && ui.confirm_force(*pid)? {
                 forced[index] = true;
                 again.push((index, targets[index]));
             }
         }
         if !again.is_empty() {
             let refs: Vec<(u32, &str, u64)> = again.iter().map(|(_, target)| *target).collect();
-            let forced_results = kill_pids_batch(&refs, KillOptions::new(true, allow_other_users))?;
+            let forced_results = kill_pids_batch_reporting(
+                &refs,
+                KillOptions::new(true, allow_other_users),
+                |progress| ui.on_wait(progress),
+            )?;
             for ((index, _), (_, outcome)) in again.into_iter().zip(forced_results) {
                 outcomes[index].1 = outcome;
             }
@@ -131,25 +345,24 @@ pub fn kill_outcomes(
         .collect())
 }
 
-pub fn record_and_print(process: &ProcessInfo, kill: &TargetKill) -> KillResult {
-    let signal = if kill.use_force && kill.outcome == KillOutcome::ForceKilled {
-        KillSignal::Kill
-    } else {
-        KillSignal::Term
-    };
+fn record_result(process: &ProcessInfo, kill: &TargetKill) -> KillResult {
     record_history(entry_for_process(
         process.pid,
         &process.name,
         process.ports.clone(),
-        signal,
+        recorded_signal(kill),
         kill.outcome.to_string(),
         Some(process),
     ));
-    println!(
-        "{}",
-        format_kill_line(&process.name, process.pid, kill.outcome)
-    );
     KillResult::new(process.memory_bytes, process.ports.clone(), kill.outcome)
+}
+
+fn recorded_signal(kill: &TargetKill) -> KillSignal {
+    if kill.use_force && kill.outcome == KillOutcome::ForceKilled {
+        KillSignal::Kill
+    } else {
+        KillSignal::Term
+    }
 }
 
 fn format_kill_line(name: &str, pid: u32, outcome: KillOutcome) -> String {
@@ -347,5 +560,24 @@ mod tests {
         assert!(!line.contains('\u{1b}'));
         assert!(line.contains("?[2J"));
         assert!(line.contains("42"));
+    }
+
+    #[test]
+    fn tui_status_names_per_target_errors_and_does_not_count_them() {
+        let results = vec![
+            KillResult::new(1024 * 1024, vec![3000], KillOutcome::Terminated),
+            KillResult::new(
+                0,
+                vec![],
+                KillOutcome::SkippedProtected(crate::process::kill::SkipReason::ProtectedName),
+            ),
+            KillResult::new(0, vec![], KillOutcome::AlreadyGone),
+            KillResult::new(0, vec![], KillOutcome::PermissionDenied),
+        ];
+        let status = format_tui_kill_status(false, &results);
+        assert_eq!(
+            status,
+            "Killed 1 process(es); ~1 MB freed (estimate); ports :3000; skipped SkippedProtected (protected name), AlreadyGone, PermissionDenied"
+        );
     }
 }

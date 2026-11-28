@@ -8,6 +8,7 @@ pub mod error;
 pub mod external;
 pub mod history;
 pub mod json_output;
+pub(crate) mod kill_flow;
 pub mod memory;
 pub mod process;
 pub mod project;

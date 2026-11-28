@@ -7,7 +7,7 @@ use crate::sanitize::sanitize_cli;
 use crate::style;
 
 use super::confirm::confirm;
-use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
+use crate::kill_flow::{execute_cli, ForcePrompt, PlannedKill};
 
 pub fn run_project(
     name: Option<String>,
@@ -141,21 +141,13 @@ fn kill_named(
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
-    let specs: Vec<(u32, &str, u64)> = g
-        .processes
-        .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
-        .collect();
-    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
-        confirm_force(ForcePrompt::PidStillAlive, pid)
-    })?;
-    let outcomes: Vec<_> = g
-        .processes
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    crate::report::print_kill_summary(&outcomes);
+    let planned: Vec<PlannedKill> = g.processes.iter().cloned().map(PlannedKill::new).collect();
+    execute_cli(
+        &planned,
+        force,
+        allow_other_users,
+        ForcePrompt::PidStillAlive,
+    )?;
     Ok(())
 }
 

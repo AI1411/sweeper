@@ -20,9 +20,11 @@ use ratatui::backend::Backend;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
 
-use crate::error::{Result as KillResult, SweeperError};
-use crate::history::{entry_for_process, record_history, KillSignal};
-use crate::process::kill::{kill_pids_batch_reporting, KillOptions, KillOutcome, TermWaitProgress};
+use crate::error::SweeperError;
+use crate::kill_flow::{
+    execute_planned_kills, format_kill_failure, format_tui_kill_status, KillUi, PlannedKill,
+};
+use crate::process::kill::TermWaitProgress;
 use crate::process::list::ProcessSnapshot;
 use crate::process::ports::listening_ports_cached;
 use crate::process::tree::collect_tree_pids;
@@ -33,7 +35,7 @@ enum Msg {
     Ports(Vec<(u16, u32)>),
     Resources(Box<crate::tui::resources::ResourceSnapshot>),
     KillProgress(TermWaitProgress),
-    KillFinished(KillResult<Vec<(u32, KillOutcome)>>),
+    KillFinished(std::result::Result<String, String>),
 }
 
 /// Restores the terminal when dropped, so a `?` after raw mode is enabled cannot skip cleanup.
@@ -546,11 +548,31 @@ struct KillFinishedOnDrop {
 impl Drop for KillFinishedOnDrop {
     fn drop(&mut self) {
         if self.armed {
-            let _ = self.tx.send(Msg::KillFinished(Err(SweeperError::Kill(
-                0,
-                "kill interrupted".into(),
+            let _ = self.tx.send(Msg::KillFinished(Err(format_kill_failure(
+                &SweeperError::Kill(0, "kill interrupted".into()),
             ))));
         }
+    }
+}
+
+/// Force is chosen with `K` / `T` before the batch. Survivors are not prompted.
+struct TuiKillUi {
+    tx: mpsc::Sender<Msg>,
+    tree: bool,
+    summary: Option<String>,
+}
+
+impl KillUi for TuiKillUi {
+    fn confirm_force(&mut self, _pid: u32) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+
+    fn on_wait(&mut self, progress: TermWaitProgress) {
+        let _ = self.tx.send(Msg::KillProgress(progress));
+    }
+
+    fn report_summary(&mut self, results: &[crate::report::KillResult]) {
+        self.summary = Some(format_tui_kill_status(self.tree, results));
     }
 }
 
@@ -567,27 +589,21 @@ fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
     } else {
         roots
     };
-    let targets: Vec<ProcessInfo> = pids
+    let planned: Vec<PlannedKill> = pids
         .iter()
         .map(|pid| {
-            app.processes
-                .iter()
-                .find(|process| process.pid == *pid)
-                .cloned()
-                .unwrap_or_else(|| unknown_process(*pid))
+            PlannedKill::new(
+                app.processes
+                    .iter()
+                    .find(|process| process.pid == *pid)
+                    .cloned()
+                    .unwrap_or_else(|| unknown_process(*pid)),
+            )
         })
         .collect();
-    let owned: Vec<(u32, String, u64)> = targets
-        .iter()
-        .map(|process| (process.pid, process.name.clone(), process.start_time))
-        .collect();
     let allow_other_users = app.allow_other_users;
-    let count = owned.len();
-    app.inflight_kill = Some(InflightKill {
-        targets,
-        force,
-        tree,
-    });
+    let count = planned.len();
+    app.inflight_kill = Some(InflightKill);
     app.kill_in_progress = true;
     app.status = format!("Terminating {count} process(es)…");
     app.mark_dirty();
@@ -599,20 +615,17 @@ fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
             tx: tx_worker,
             armed: true,
         };
-        let refs: Vec<(u32, &str, u64)> = owned
-            .iter()
-            .map(|(pid, name, start_time)| (*pid, name.as_str(), *start_time))
-            .collect();
-        let tx_progress = tx_done.clone();
-        let result = kill_pids_batch_reporting(
-            &refs,
-            KillOptions::new(force, allow_other_users),
-            |progress| {
-                let _ = tx_progress.send(Msg::KillProgress(progress));
-            },
-        );
+        let mut ui = TuiKillUi {
+            tx: tx_done.clone(),
+            tree,
+            summary: None,
+        };
+        let finished = match execute_planned_kills(&planned, force, allow_other_users, &mut ui) {
+            Ok(_) => Ok(ui.summary.take().unwrap_or_default()),
+            Err(err) => Err(format_kill_failure(&err)),
+        };
         guard.armed = false;
-        let _ = tx_done.send(Msg::KillFinished(result));
+        let _ = tx_done.send(Msg::KillFinished(finished));
     });
 }
 
@@ -633,78 +646,21 @@ fn unknown_process(pid: u32) -> ProcessInfo {
     }
 }
 
-fn finish_kill(app: &mut App, result: KillResult<Vec<(u32, KillOutcome)>>) {
+fn finish_kill(app: &mut App, result: std::result::Result<String, String>) {
     app.kill_in_progress = false;
-    let Some(job) = app.inflight_kill.take() else {
+    if app.inflight_kill.take().is_none() {
         return;
-    };
-    let outcomes = match result {
-        Ok(outcomes) => outcomes,
-        Err(err) => {
-            app.status = format!("Kill failed: {err}");
-            app.mark_dirty();
-            return;
-        }
-    };
-
-    let mut killed = 0;
-    let mut results = Vec::new();
-    for (process, (_, outcome)) in job.targets.into_iter().zip(outcomes) {
-        let signal = if job.force && matches!(outcome, KillOutcome::ForceKilled) {
-            KillSignal::Kill
-        } else {
-            KillSignal::Term
-        };
-        record_history(entry_for_process(
-            process.pid,
-            &process.name,
-            process.ports.clone(),
-            signal,
-            outcome.to_string(),
-            Some(&process),
-        ));
-        let report = crate::report::KillResult::new(process.memory_bytes, process.ports, outcome);
-        if report.is_success() {
-            killed += 1;
-        }
-        results.push(report);
     }
-
-    app.refresh();
-    if let Ok(ports) = listening_ports_cached(false) {
-        app.apply_ports(&ports);
-    }
-    let kind = if job.tree { "tree " } else { "" };
-    let freed = crate::report::freed_bytes_from_results(&results);
-    let released = crate::report::released_ports(&results);
-    let mb = freed as f64 / (1024.0 * 1024.0);
-    let ports_hint = if released.is_empty() {
-        String::new()
-    } else {
-        let list = released
-            .iter()
-            .map(|port| format!(":{port}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("; ports {list}")
+    app.status = match result {
+        Ok(status) => {
+            app.refresh();
+            if let Ok(ports) = listening_ports_cached(false) {
+                app.apply_ports(&ports);
+            }
+            status
+        }
+        Err(status) => status,
     };
-    let skipped: Vec<String> = results
-        .iter()
-        .filter_map(|result| match result.outcome {
-            KillOutcome::SkippedProtected(_)
-            | KillOutcome::AlreadyGone
-            | KillOutcome::PermissionDenied => Some(result.outcome.to_string()),
-            _ => None,
-        })
-        .collect();
-    let skip_hint = if skipped.is_empty() {
-        String::new()
-    } else {
-        format!("; skipped {}", skipped.join(", "))
-    };
-    app.status = format!(
-        "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
-    );
     app.mark_dirty();
     let _ = io::Write::flush(&mut io::stdout());
 }
