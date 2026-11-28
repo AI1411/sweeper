@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- Kill and reclaim prompts refuse non-terminal stdin, so `yes | sw node` cannot answer them (including `Force kill?`). Unattended confirmation requires `--yes`, which does not enable SIGKILL. `--dry-run` and listing commands still run without a terminal.
 - CLI printers replace C0, DEL, and C1 controls in process names, commands, working directories, and project names with `?`, so a process cannot rewrite the kill prompt with an escape sequence. `--json` still emits the original text, escaped by the JSON encoder.
 - The TUI restores the terminal when the event loop returns an error or panics. A failed kill is shown on the status line and the TUI keeps running.
 - A kill batch continues when one `kill(2)` returns `ESRCH` or `EPERM`. An already-exited process is `AlreadyExited` (counted as a successful outcome). A refused signal is `PermissionDenied`. Every target is still reported and written to history.

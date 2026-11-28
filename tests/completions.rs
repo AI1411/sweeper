@@ -33,6 +33,7 @@ fn bash_completion_contains_subcommands() {
         "--dry-run",
         "--json",
         "--allow-other-users",
+        "--yes",
     ] {
         assert!(
             script.contains(flag),

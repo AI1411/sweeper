@@ -162,6 +162,22 @@ fn tree_flag() {
 }
 
 #[test]
+fn yes_flag_after_target() {
+    let cli = Cli::parse_from(["sw", "node", "--yes"]);
+    assert!(cli.assume_yes);
+    assert!(!cli.force);
+    assert_eq!(cli.target, Target::Name("node".into()));
+}
+
+#[test]
+fn yes_flag_before_target_does_not_imply_force() {
+    let cli = Cli::parse_from(["sw", "--yes", "--force", ":3000"]);
+    assert!(cli.assume_yes);
+    assert!(cli.force);
+    assert_eq!(cli.target, Target::Ports(vec![3000]));
+}
+
+#[test]
 fn dry_run_flag() {
     let cli = Cli::parse_from(["sw", ":3000", "--dry-run"]);
     assert!(cli.dry_run);

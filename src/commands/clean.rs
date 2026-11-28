@@ -26,6 +26,7 @@ pub fn run_clean(
     dry_run: bool,
     json: bool,
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let mut procs = list_processes_with_cpu();
     let ports = listening_ports().unwrap_or_default();
@@ -70,7 +71,7 @@ pub fn run_clean(
         print_dry_run(&planned, false);
         return Ok(());
     }
-    let to_kill = select_clean_candidates(&proposals)?;
+    let to_kill = select_clean_candidates(&proposals, assume_yes)?;
     if to_kill.is_empty() {
         println!("{}", style::warn("Cancelled."));
         return Ok(());
@@ -91,7 +92,7 @@ pub fn run_clean(
         .collect();
     crate::report::print_kill_summary(&outcomes);
 
-    let reclaim_result = try_post_clean_reclaim(reclaim_estimate.as_ref())?;
+    let reclaim_result = try_post_clean_reclaim(reclaim_estimate.as_ref(), assume_yes)?;
     if reclaim_result.is_some() || outcomes.iter().any(|o| o.is_success()) {
         print_recovered_summary(&outcomes, reclaim_result.as_ref(), disk_reclaimable);
     }
@@ -109,6 +110,7 @@ fn orbstack_context() -> (Option<ReclaimEstimate>, Option<u64>) {
 
 fn try_post_clean_reclaim(
     estimate: Option<&ReclaimEstimate>,
+    assume_yes: bool,
 ) -> anyhow::Result<Option<ReclaimResult>> {
     let Some(est) = estimate else {
         return Ok(None);
@@ -122,10 +124,13 @@ fn try_post_clean_reclaim(
         style::dim("OrbStack reclaim available:"),
         style::mem(format_estimate(est.reclaimable_bytes))
     );
-    if !confirm(&format!(
-        "Reclaim approximately {} of OrbStack VM memory?",
-        format_estimate(est.reclaimable_bytes)
-    ))? {
+    if !confirm(
+        &format!(
+            "Reclaim approximately {} of OrbStack VM memory?",
+            format_estimate(est.reclaimable_bytes)
+        ),
+        assume_yes,
+    )? {
         println!("{}", style::dim("Skipped OrbStack memory reclaim."));
         return Ok(None);
     }
@@ -380,6 +385,7 @@ pub fn parse_clean_selection(input: &str, total: usize) -> Option<Vec<usize>> {
 
 fn select_clean_candidates(
     proposals: &[crate::clean::CleanCandidate],
+    assume_yes: bool,
 ) -> anyhow::Result<Vec<usize>> {
     let total = proposals.len();
     if total == 0 {
@@ -401,7 +407,7 @@ fn select_clean_candidates(
     } else {
         ParseHigh::Indices(&high)
     };
-    Ok(confirm_or_pick(total, &label, high)?)
+    Ok(confirm_or_pick(total, &label, high, assume_yes)?)
 }
 
 pub fn format_zombie_notices(notices: &[ZombieNotice]) -> String {

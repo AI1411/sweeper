@@ -113,6 +113,7 @@ sw cache --json | jq '.entries[].name'
 | `--dry-run` | Show kill targets without sending signals |
 | `--json` | Machine-readable JSON output (disables colors) |
 | `--allow-other-users` | Kill processes owned by another user (for example under sudo) |
+| `--yes` | Confirm a proposed kill or memory reclaim without a prompt. Does not enable SIGKILL |
 | `-h`, `--help` | Print help |
 
 Flags may appear before or after targets:
@@ -165,7 +166,10 @@ CPU and memory refresh automatically every 2 seconds in the process view (ports 
 - `sw clean` never auto-kills — it proposes; you decide.
 - `sw clean` skips active dev servers; it flags orphans, stale/idle listeners, and zombies.
 - `sw clean` sorts candidates by confidence (`high` → `medium` → `low`), then score.
-- There is no `-y` / `--yes` skip for confirmations.
+- Confirmations are read only from a terminal. Piped input such as `yes | sw node` is refused: no signal is sent, and the command exits with an error.
+- Unattended kills and memory reclaim need an explicit `--yes`. `--yes` confirms the proposed set for `sw <name>`, `sw :<port>`, `sw clean`, and `sw project <name>`, and it confirms `sw memory reclaim`. It does not send SIGKILL; pass `--force` for that. A follow-up `Force kill?` prompt is declined when stdin is not a terminal.
+- `sw top` still needs a terminal to pick a rank or PID. `sw top --dry-run` and `sw top --json` list without a prompt.
+- `--dry-run` and listing commands (`ports`, `history`, `project`, `clean --json`, `clean --dry-run`, and the other read-only commands) work when stdin is not a terminal.
 - After kills, Sweeper prints an **estimated** memory freed total from the pre-kill snapshot (not proof of OS reclaim).
 
 ## Protected processes

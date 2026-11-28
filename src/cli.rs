@@ -64,7 +64,9 @@ pub enum MemoryAction {
 Safety: default SIGTERM; SIGKILL only with --force or TUI K. Protected system daemons \
 cannot be killed. PID 0, PID 1, this process, its ancestors, and unknown names are \
 skipped. Processes owned by another user need --allow-other-users. sw clean proposes \
-leftovers — it never auto-kills.\n\n\
+leftovers — it never auto-kills. Confirmations are answered only from a terminal. \
+Pass --yes to confirm a proposed kill or reclaim without a prompt. Piped stdin is \
+ignored. --yes does not enable SIGKILL.\n\n\
 One process name (`sw node`), or one or more ports (`sw :3000`, `sw :3000 :3001`). \
 A name together with a port, or more than one name, is a usage error (exit 2).\n\n\
 Run `sw doctor` to diagnose setup issues (permissions, port lookup, config paths).\n\n\
@@ -98,6 +100,10 @@ pub struct CliArgs {
     #[arg(long = "allow-other-users", global = true)]
     pub allow_other_users: bool,
 
+    /// Confirm a proposed kill or memory reclaim without a prompt. Does not enable SIGKILL.
+    #[arg(long = "yes", global = true)]
+    pub assume_yes: bool,
+
     #[command(subcommand)]
     subcommand: Option<RawSub>,
 
@@ -116,6 +122,7 @@ pub struct Cli {
     pub dry_run: bool,
     pub json: bool,
     pub allow_other_users: bool,
+    pub assume_yes: bool,
     pub target: Target,
 }
 
@@ -235,6 +242,7 @@ impl Cli {
         let mut dry_run = args.dry_run;
         let mut json = args.json;
         let mut allow_other_users = args.allow_other_users;
+        let mut assume_yes = args.assume_yes;
         let mut raw_targets = Vec::new();
         // Clap consumes a leading `--`. A hyphen-prefixed value with no earlier
         // positional is that escaped name, and everything after it is literal too.
@@ -257,6 +265,7 @@ impl Cli {
                 "--dry-run" => dry_run = true,
                 "--json" => json = true,
                 "--allow-other-users" => allow_other_users = true,
+                "--yes" => assume_yes = true,
                 _ => unknown_flag(&t),
             }
         }
@@ -273,6 +282,7 @@ impl Cli {
             dry_run,
             json,
             allow_other_users,
+            assume_yes,
             target,
         }
     }

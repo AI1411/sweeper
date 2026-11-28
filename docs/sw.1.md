@@ -17,6 +17,8 @@ Sweeper is a developer-focused CLI and TUI for finding leftover dev processes an
 
 Default signal is SIGTERM. SIGKILL requires **--force** or TUI `K` after confirmation.
 
+Kill and reclaim prompts are read only from a terminal. Piped input is not accepted as a yes, and the command exits with an error before any signal. Pass **--yes** to confirm a proposed kill or reclaim without a prompt. **--yes** does not enable SIGKILL. **sw top** still needs a terminal to choose a rank or PID; **--dry-run** and listing commands do not.
+
 PID 0, PID 1, **sw** itself, its ancestor processes, and targets with an unknown name are skipped. A process owned by another user is skipped unless **--allow-other-users** is set. Immediately before SIGTERM and again before SIGKILL, the live process name and start time must still match the snapshot; otherwise the target is skipped and reported as **AlreadyGone**.
 
 A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
@@ -49,7 +51,10 @@ Allow SIGKILL when SIGTERM is insufficient.
 Include descendant processes (children first).
 
 **--dry-run**  
-Show kill targets without sending signals.
+Show kill targets without sending signals. Works when stdin is not a terminal.
+
+**--yes**  
+Confirm a proposed kill or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
 
 **--json**  
 Emit JSON on **ports**, **clean**, **project**, and **history** (colors disabled).

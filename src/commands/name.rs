@@ -2,12 +2,11 @@ use crate::process::list::{list_processes_with_cpu, select_name_matches_from};
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
-use crate::report;
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
-use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
-use super::select::{confirm_or_pick, print_name_match_table, ParseHigh};
+use super::kill_flow::{run_kill_confirmation, ForcePrompt, KillConfirm};
+use super::select::{print_name_match_table, ParseHigh};
 
 pub fn run_name(
     query: &str,
@@ -15,6 +14,7 @@ pub fn run_name(
     tree: bool,
     dry_run: bool,
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let all = list_processes_with_cpu();
     let mut matches = select_name_matches_from(query, all.clone(), std::process::id());
@@ -60,26 +60,23 @@ pub fn run_name(
     } else {
         format!("Kill all {} processes?", targets.len())
     };
-    let chosen = confirm_or_pick(targets.len(), &label, ParseHigh::None)?;
-    if chosen.is_empty() {
-        println!("{}", style::warn("Cancelled."));
-        return Ok(());
-    }
-    let chosen_targets: Vec<&ProcessInfo> = chosen.iter().map(|&idx| &targets[idx]).collect();
-    let specs: Vec<(u32, &str, u64)> = chosen_targets
-        .iter()
-        .map(|process| (process.pid, process.name.as_str(), process.start_time))
-        .collect();
-    let kills = kill_outcomes(&specs, force, allow_other_users, |pid| {
-        confirm_force(ForcePrompt::PidStillAlive, pid)
-    })?;
-    let outcomes: Vec<_> = chosen_targets
-        .iter()
-        .zip(&kills)
-        .map(|(process, kill)| record_and_print(process, kill))
-        .collect();
-    report::print_kill_summary(&outcomes);
-    Ok(())
+    // One stdin lock covers the kill prompt and any Force kill? follow-up.
+    let stdin = std::io::stdin();
+    let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+    let mut reader = stdin.lock();
+    run_kill_confirmation(
+        &targets,
+        &label,
+        ParseHigh::None,
+        &KillConfirm {
+            force,
+            allow_other_users,
+            assume_yes,
+            is_terminal,
+            force_prompt: ForcePrompt::PidStillAlive,
+        },
+        &mut reader,
+    )
 }
 
 fn expand_targets(all: &[ProcessInfo], matches: &[ProcessInfo], tree: bool) -> Vec<ProcessInfo> {

@@ -1,6 +1,6 @@
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 
-use crate::commands::confirm::confirm;
+use crate::commands::confirm::confirm_read;
 use crate::process::list::{name_match_reason, NameMatchReason};
 use crate::process::ProcessInfo;
 use crate::sanitize::sanitize_cli;
@@ -75,15 +75,44 @@ pub fn confirm_or_pick(
     total: usize,
     all_question: &str,
     high: ParseHigh<'_>,
+    assume_yes: bool,
+) -> io::Result<Vec<usize>> {
+    let stdin = io::stdin();
+    let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+    let mut reader = stdin.lock();
+    confirm_or_pick_from(
+        total,
+        all_question,
+        high,
+        assume_yes,
+        is_terminal,
+        &mut reader,
+    )
+}
+
+/// Same selection as [`confirm_or_pick`], reading `reader` instead of the process stdin.
+pub fn confirm_or_pick_from(
+    total: usize,
+    all_question: &str,
+    high: ParseHigh<'_>,
+    assume_yes: bool,
+    is_terminal: bool,
+    reader: &mut dyn BufRead,
 ) -> io::Result<Vec<usize>> {
     if total == 0 {
         return Ok(Vec::new());
     }
-    if confirm(all_question)? {
+    if confirm_read(all_question, assume_yes, is_terminal, reader)? {
         return Ok((0..total).collect());
     }
     if total == 1 {
         return Ok(Vec::new());
+    }
+    if !is_terminal {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            crate::commands::confirm::NON_TTY_CONFIRM_MSG,
+        ));
     }
     let hint = match high {
         ParseHigh::Indices(idx) if !idx.is_empty() => {
@@ -94,7 +123,7 @@ pub fn confirm_or_pick(
     print!("{} {} ", hint, style::dim("[1,2,...]"));
     io::stdout().flush()?;
     let mut buf = String::new();
-    io::stdin().read_line(&mut buf)?;
+    reader.read_line(&mut buf)?;
     match parse_selection(&buf, total, high) {
         Some(indices) => Ok(indices),
         None => {

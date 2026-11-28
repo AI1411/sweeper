@@ -15,6 +15,7 @@ pub fn run_project(
     dry_run: bool,
     json: bool,
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let mut procs = list_processes();
     let ports = listening_ports().unwrap_or_default();
@@ -27,7 +28,15 @@ pub fn run_project(
 
     match name {
         None => list_all(&groups),
-        Some(q) => kill_named(&groups, &q, force, dry_run, &procs, allow_other_users),
+        Some(q) => kill_named(
+            &groups,
+            &q,
+            force,
+            dry_run,
+            &procs,
+            allow_other_users,
+            assume_yes,
+        ),
     }
 }
 
@@ -82,6 +91,7 @@ fn kill_named(
     dry_run: bool,
     procs: &[crate::process::ProcessInfo],
     allow_other_users: bool,
+    assume_yes: bool,
 ) -> anyhow::Result<()> {
     let hits = find_projects_by_name(groups, query);
     if hits.is_empty() {
@@ -127,7 +137,7 @@ fn kill_named(
         print_dry_run(&planned, false);
         return Ok(());
     }
-    if !confirm(&project_kill_prompt(&g.name))? {
+    if !confirm(&project_kill_prompt(&g.name), assume_yes)? {
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
