@@ -1,0 +1,6 @@
+# Advisory policy for the CI audit job.
+#
+# `cargo deny check advisories` fails on known vulnerabilities. Yanked crates
+# warn by default and do not fail the build, matching `cargo audit`.
+[advisories]
+ignore = []
