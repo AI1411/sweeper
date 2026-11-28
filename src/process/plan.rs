@@ -125,6 +125,7 @@ mod tests {
             command: None,
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }
     }
@@ -160,6 +161,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -172,6 +174,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];

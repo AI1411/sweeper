@@ -12,7 +12,8 @@ fn mock_kill_records_history_and_summary() {
         Ok(KillOutcome::Terminated)
     })));
 
-    let outcome = kill_pid(9001, "node", KillOptions::new(false, false)).expect("mock kill");
+    let outcome =
+        kill_pid(9001, "node", 1_700_000_000, KillOptions::new(false, false)).expect("mock kill");
     assert_eq!(outcome, KillOutcome::Terminated);
 
     let dir = tempdir().expect("tempdir");

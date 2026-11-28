@@ -601,6 +601,7 @@ mod tests {
             command: command.map(str::to_string),
             cwd: None,
             run_time_secs,
+            start_time: 0,
             is_zombie: false,
         }
     }
@@ -616,6 +617,7 @@ mod tests {
             command: None,
             cwd: None,
             run_time_secs,
+            start_time: 0,
             is_zombie: true,
         }
     }

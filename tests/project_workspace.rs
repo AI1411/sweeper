@@ -16,6 +16,7 @@ fn proc(pid: u32, ppid: u32, name: &str, cwd: Option<&str>) -> ProcessInfo {
         command: None,
         cwd: cwd.map(str::to_string),
         run_time_secs: 0,
+        start_time: 0,
         is_zombie: false,
     }
 }

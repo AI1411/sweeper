@@ -14,6 +14,7 @@ fn proc(pid: u32, name: &str, ports: Vec<u16>, cwd: Option<&str>) -> ProcessInfo
         command: None,
         cwd: cwd.map(str::to_string),
         run_time_secs: 60,
+        start_time: 0,
         is_zombie: false,
     }
 }

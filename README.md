@@ -160,6 +160,7 @@ CPU and memory refresh automatically every 2 seconds in the process view (ports 
 - Default signal is **SIGTERM**. **SIGKILL** only with `--force` or TUI `K`.
 - Critical system processes are protected from kill (OS-specific built-in list).
 - PID 0, PID 1, the `sw` process, its ancestors, and processes with an unknown name are never killed.
+- Immediately before each signal, the PID is looked up again. If the name or start time no longer matches the snapshot, the target is skipped and reported as `AlreadyGone`.
 - Processes owned by another user are skipped unless you pass `--allow-other-users`.
 - `sw clean` never auto-kills — it proposes; you decide.
 - `sw clean` skips active dev servers; it flags orphans, stale/idle listeners, and zombies.

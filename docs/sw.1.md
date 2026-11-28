@@ -17,7 +17,7 @@ Sweeper is a developer-focused CLI and TUI for finding leftover dev processes an
 
 Default signal is SIGTERM. SIGKILL requires **--force** or TUI `K` after confirmation.
 
-PID 0, PID 1, **sw** itself, its ancestor processes, and targets with an unknown name are skipped. A process owned by another user is skipped unless **--allow-other-users** is set.
+PID 0, PID 1, **sw** itself, its ancestor processes, and targets with an unknown name are skipped. A process owned by another user is skipped unless **--allow-other-users** is set. Immediately before SIGTERM and again before SIGKILL, the live process name and start time must still match the snapshot; otherwise the target is skipped and reported as **AlreadyGone**.
 
 A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
 

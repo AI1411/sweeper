@@ -30,6 +30,7 @@ fn target_as_process(t: &PortTarget) -> ProcessInfo {
         command: None,
         cwd: None,
         run_time_secs: 0,
+        start_time: 0,
         is_zombie: false,
     });
     p.pid = t.pid;
@@ -153,10 +154,12 @@ pub fn run_ports(
     for pid in kill_pids {
         let target = targets.iter().find(|t| t.pid == pid);
         let info = procs.iter().find(|p| p.pid == pid);
-        let name = info
-            .map(|p| p.name.as_str())
-            .or_else(|| target.and_then(|t| t.info.as_ref().map(|p| p.name.as_str())))
-            .unwrap_or("?");
+        let (name, start_time) = info
+            .map(|p| (p.name.as_str(), p.start_time))
+            .or_else(|| {
+                target.and_then(|t| t.info.as_ref().map(|p| (p.name.as_str(), p.start_time)))
+            })
+            .unwrap_or(("?", 0));
         let mem = info
             .map(|p| p.memory_bytes)
             .or_else(|| target.and_then(|t| t.info.as_ref().map(|p| p.memory_bytes)))
@@ -167,10 +170,20 @@ pub fn run_ports(
             .unwrap_or_default();
 
         let mut use_force = force;
-        let mut outcome = kill_pid(pid, name, KillOptions::new(use_force, allow_other_users))?;
+        let mut outcome = kill_pid(
+            pid,
+            name,
+            start_time,
+            KillOptions::new(use_force, allow_other_users),
+        )?;
         if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
             use_force = true;
-            outcome = kill_pid(pid, name, KillOptions::new(true, allow_other_users))?;
+            outcome = kill_pid(
+                pid,
+                name,
+                start_time,
+                KillOptions::new(true, allow_other_users),
+            )?;
         }
         let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
             KillSignal::Kill

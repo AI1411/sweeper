@@ -10,6 +10,10 @@ pub struct ProcessInfo {
     pub cwd: Option<String>,
     /// Process uptime in seconds (from sysinfo snapshot).
     pub run_time_secs: u64,
+    /// UNIX start time in seconds (`sysinfo` `Process::start_time`).
+    ///
+    /// Compared again immediately before each signal so a reused PID is not signaled.
+    pub start_time: u64,
     /// True when the kernel reports the process as zombie.
     pub is_zombie: bool,
 }

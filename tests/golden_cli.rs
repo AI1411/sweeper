@@ -32,6 +32,7 @@ fn fixture_proc() -> ProcessInfo {
         command: Some("./node_modules/.bin/vite".into()),
         cwd: Some("/Users/dev/my-app".into()),
         run_time_secs: 8040,
+        start_time: 0,
         is_zombie: false,
     }
 }
@@ -114,6 +115,7 @@ fn golden_ports_table() {
             command: None,
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         },
         ProcessInfo {
@@ -126,6 +128,7 @@ fn golden_ports_table() {
             command: None,
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         },
     ];

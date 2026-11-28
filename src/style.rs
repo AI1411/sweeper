@@ -76,6 +76,6 @@ pub fn kill_outcome(outcome: KillOutcome) -> String {
     match outcome {
         KillOutcome::Terminated | KillOutcome::ForceKilled => success(text),
         KillOutcome::StillAlive => error(text),
-        KillOutcome::SkippedProtected(_) => warn(text),
+        KillOutcome::SkippedProtected(_) | KillOutcome::AlreadyGone => warn(text),
     }
 }
