@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 use directories::ProjectDirs;
 
+use crate::error::{Result, SweeperError};
+
 /// Built-in macOS system processes that must never be killed.
 #[cfg(target_os = "macos")]
 const PROTECTED_BUILTIN: &[&str] = &[
@@ -64,13 +66,15 @@ const PROTECTED_BUILTIN: &[&str] = &[];
 
 static USER_PROTECTED: OnceLock<HashSet<String>> = OnceLock::new();
 
-pub fn protect_config_path() -> PathBuf {
-    let dirs = ProjectDirs::from("com", "sweeper", "sweeper").expect("home directory");
-    dirs.config_dir().join("protect.toml")
+pub fn protect_config_path() -> Result<PathBuf> {
+    let dirs = ProjectDirs::from("com", "sweeper", "sweeper").ok_or(SweeperError::HomeNotFound)?;
+    Ok(dirs.config_dir().join("protect.toml"))
 }
 
 fn load_user_protected() -> HashSet<String> {
-    let path = protect_config_path();
+    let Ok(path) = protect_config_path() else {
+        return HashSet::new();
+    };
     parse_protect_file(&path).unwrap_or_default()
 }
 

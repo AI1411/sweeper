@@ -12,6 +12,8 @@ pub enum SweeperError {
     Lsof(String),
     #[error("kill failed for pid {0}: {1}")]
     Kill(u32, String),
+    #[error("home directory not found")]
+    HomeNotFound,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]

@@ -188,7 +188,16 @@ fn check_history_path() -> DiagnosticCheck {
 }
 
 fn check_protect_config() -> DiagnosticCheck {
-    let path = protect_config_path();
+    let path = match protect_config_path() {
+        Ok(path) => path,
+        Err(err) => {
+            return DiagnosticCheck {
+                name: "protect config readable".into(),
+                status: CheckStatus::Fail,
+                message: format!("cannot resolve protect config path: {err}"),
+            };
+        }
+    };
     if !path.exists() {
         return DiagnosticCheck {
             name: "protect config readable".into(),
@@ -235,12 +244,8 @@ fn path_access_check(name: &str, path: &Path, needs_write: bool) -> DiagnosticCh
                 };
             }
         }
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            Ok(_) => DiagnosticCheck {
+        match open_private(path) {
+            Ok(()) => DiagnosticCheck {
                 name: name.into(),
                 status: CheckStatus::Pass,
                 message: display,
@@ -265,6 +270,23 @@ fn path_access_check(name: &str, path: &Path, needs_write: bool) -> DiagnosticCh
             },
         }
     }
+}
+
+fn open_private(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 fn check_orb_cli() -> DiagnosticCheck {

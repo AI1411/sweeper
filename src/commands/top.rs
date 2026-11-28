@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use crate::history::{append_entry, entry_for_process, KillSignal};
+use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
@@ -209,7 +209,7 @@ fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Re
     } else {
         KillSignal::Term
     };
-    let _ = append_entry(entry_for_process(
+    record_history(entry_for_process(
         p.pid,
         &p.name,
         p.ports.clone(),

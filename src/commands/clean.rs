@@ -5,7 +5,7 @@ use crate::clean::{
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
 use crate::disk::collect_docker_disk_report;
-use crate::history::{append_entry, entry_for_process, KillSignal};
+use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
     CleanZombieJson, ReclaimEstimateJson, ReclaimResultJson,
@@ -100,7 +100,7 @@ pub fn run_clean(
         } else {
             KillSignal::Term
         };
-        let _ = append_entry(entry_for_process(
+        record_history(entry_for_process(
             p.pid,
             &p.name,
             p.ports.clone(),
