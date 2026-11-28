@@ -306,7 +306,43 @@ pub fn select_name_matches(query: &str, procs: Vec<ProcessInfo>) -> Vec<ProcessI
 }
 
 pub fn find_by_name_fuzzy(query: &str) -> Vec<ProcessInfo> {
-    select_name_matches(query, list_processes())
+    let procs = list_processes();
+    select_name_matches_from(query, procs, std::process::id())
+}
+
+/// `self_pid` plus every parent reached through `ppid`. The walk stops at pid 0,
+/// a missing parent, or a cycle.
+fn self_and_ancestor_pids(procs: &[ProcessInfo], self_pid: u32) -> HashSet<u32> {
+    let parents: HashMap<u32, u32> = procs.iter().map(|p| (p.pid, p.ppid)).collect();
+    let mut excluded = HashSet::new();
+    let mut pid = self_pid;
+    let limit = procs.len().saturating_add(2);
+    let mut steps = 0usize;
+    while pid != 0 && excluded.insert(pid) {
+        steps += 1;
+        if steps > limit {
+            break;
+        }
+        pid = parents.get(&pid).copied().unwrap_or(0);
+    }
+    excluded
+}
+
+/// Kill-path selection for `sw <name>`, omitting `self_pid` and its ancestors.
+///
+/// The running `sw <query>` process, and a shell whose arguments contain that
+/// query, would otherwise match their own command line.
+fn select_name_matches_from(
+    query: &str,
+    procs: Vec<ProcessInfo>,
+    self_pid: u32,
+) -> Vec<ProcessInfo> {
+    let excluded = self_and_ancestor_pids(&procs, self_pid);
+    let procs = procs
+        .into_iter()
+        .filter(|p| !excluded.contains(&p.pid))
+        .collect();
+    select_name_matches(query, procs)
 }
 
 #[cfg(test)]
@@ -644,5 +680,71 @@ mod tests {
         assert_eq!(score_name_match("vite", "launchd", Some(cmd)), 0);
         assert!(score_name_match_interactive("vite", "launchd", Some(cmd)) > 0);
         assert!(score_name_match_interactive("nxt", "next-server", None) > 0);
+    }
+
+    fn linked_proc(pid: u32, ppid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
+        let mut proc = fixture_proc(pid, name, command);
+        proc.ppid = ppid;
+        proc
+    }
+
+    fn matched_pids(query: &str, procs: Vec<ProcessInfo>, self_pid: u32) -> Vec<u32> {
+        select_name_matches_from(query, procs, self_pid)
+            .into_iter()
+            .map(|p| p.pid)
+            .collect()
+    }
+
+    /// `sw <query>` and the shell that launched it contain the query, but the user
+    /// did not ask to kill them. See issue #172.
+    #[test]
+    fn name_search_excludes_self_and_ancestors() {
+        let procs = vec![
+            linked_proc(1, 0, "launchd", None),
+            linked_proc(100, 1, "zsh", Some("-zsh sw zzqqxx")),
+            linked_proc(200, 100, "sw", Some("target/debug/sw zzqqxx --dry-run")),
+            linked_proc(300, 100, "node", Some("node server.js zzqqxx")),
+            linked_proc(400, 1, "other", Some("unrelated")),
+        ];
+        assert_eq!(matched_pids("zzqqxx", procs, 200), vec![300]);
+    }
+
+    #[test]
+    fn name_search_excludes_ancestor_whose_name_matches() {
+        let procs = vec![
+            linked_proc(1, 0, "init", None),
+            linked_proc(10, 1, "node", Some("node")),
+            linked_proc(20, 10, "sw", Some("sw node")),
+            linked_proc(30, 1, "node", Some("node app.js")),
+        ];
+        let pids = matched_pids("node", procs, 20);
+        assert!(pids.contains(&30), "{pids:?}");
+        assert!(!pids.contains(&10), "{pids:?}");
+        assert!(!pids.contains(&20), "{pids:?}");
+    }
+
+    #[test]
+    fn name_search_keeps_descendants_of_self() {
+        let procs = vec![
+            linked_proc(10, 1, "zsh", Some("zsh -c sw zzqqxx")),
+            linked_proc(20, 10, "sw", Some("sw zzqqxx")),
+            linked_proc(21, 20, "helper", Some("helper zzqqxx")),
+            linked_proc(30, 1, "node", Some("node zzqqxx")),
+        ];
+        let pids = matched_pids("zzqqxx", procs, 20);
+        assert!(pids.contains(&21), "{pids:?}");
+        assert!(pids.contains(&30), "{pids:?}");
+        assert!(!pids.contains(&20), "{pids:?}");
+        assert!(!pids.contains(&10), "{pids:?}");
+    }
+
+    #[test]
+    fn ancestor_walk_stops_on_parent_cycle() {
+        let procs = vec![
+            linked_proc(5, 6, "a", Some("zzqqxx")),
+            linked_proc(6, 5, "b", Some("zzqqxx")),
+            linked_proc(7, 1, "node", Some("node zzqqxx")),
+        ];
+        assert_eq!(matched_pids("zzqqxx", procs, 5), vec![7]);
     }
 }
