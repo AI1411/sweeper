@@ -112,6 +112,7 @@ sw cache --json | jq '.entries[].name'
 | `--tree` | Also kill descendants (PPID tree), children first |
 | `--dry-run` | Show kill targets without sending signals |
 | `--json` | Machine-readable JSON output (disables colors) |
+| `--allow-other-users` | Kill processes owned by another user (for example under sudo) |
 | `-h`, `--help` | Print help |
 
 Flags may appear before or after targets:
@@ -158,6 +159,8 @@ CPU and memory refresh automatically every 2 seconds in the process view (ports 
 
 - Default signal is **SIGTERM**. **SIGKILL** only with `--force` or TUI `K`.
 - Critical system processes are protected from kill (OS-specific built-in list).
+- PID 0, PID 1, the `sw` process, its ancestors, and processes with an unknown name are never killed.
+- Processes owned by another user are skipped unless you pass `--allow-other-users`.
 - `sw clean` never auto-kills — it proposes; you decide.
 - `sw clean` skips active dev servers; it flags orphans, stale/idle listeners, and zombies.
 - `sw clean` sorts candidates by confidence (`high` → `medium` → `low`), then score.

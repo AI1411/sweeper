@@ -1,5 +1,5 @@
 use sweeper::history::{append_entry_at, load_entries_at, HistoryEntry, KillSignal};
-use sweeper::process::kill::{kill_pid, set_kill_hook, KillOutcome};
+use sweeper::process::kill::{kill_pid, set_kill_hook, KillOptions, KillOutcome};
 use sweeper::report::{format_kill_summary, KillResult};
 use tempfile::tempdir;
 
@@ -12,7 +12,7 @@ fn mock_kill_records_history_and_summary() {
         Ok(KillOutcome::Terminated)
     })));
 
-    let outcome = kill_pid(9001, "node", false).expect("mock kill");
+    let outcome = kill_pid(9001, "node", KillOptions::new(false, false)).expect("mock kill");
     assert_eq!(outcome, KillOutcome::Terminated);
 
     let dir = tempdir().expect("tempdir");

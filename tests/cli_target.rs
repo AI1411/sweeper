@@ -126,6 +126,21 @@ fn short_alias_project() {
 }
 
 #[test]
+fn allow_other_users_flag_after_target() {
+    let cli = Cli::parse_from(["sw", "node", "--allow-other-users"]);
+    assert!(cli.allow_other_users);
+    assert_eq!(cli.target, Target::Name("node".into()));
+}
+
+#[test]
+fn allow_other_users_flag_before_target() {
+    let cli = Cli::parse_from(["sw", "--allow-other-users", ":3000"]);
+    assert!(cli.allow_other_users);
+    assert!(!cli.force);
+    assert_eq!(cli.target, Target::Ports(vec![3000]));
+}
+
+#[test]
 fn force_flag() {
     let cli = Cli::parse_from(["sw", ":3000", "--force"]);
     assert!(cli.force);

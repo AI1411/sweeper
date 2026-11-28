@@ -16,13 +16,16 @@ fn main() -> anyhow::Result<()> {
     let tree = cli.tree;
     let dry_run = cli.dry_run;
     let json = cli.json;
+    let allow_other_users = cli.allow_other_users;
     match cli.target {
-        Target::Name(q) => name::run_name(&q, force, tree, dry_run)?,
-        Target::Ports(ps) => port::run_ports(&ps, force, tree, dry_run)?,
+        Target::Name(q) => name::run_name(&q, force, tree, dry_run, allow_other_users)?,
+        Target::Ports(ps) => port::run_ports(&ps, force, tree, dry_run, allow_other_users)?,
         Target::Sub(SubCommand::Ports) => ports_list::run_ports_list(json)?,
-        Target::Sub(SubCommand::Top) => top::run_top(force, tree, dry_run, json)?,
+        Target::Sub(SubCommand::Top) => {
+            top::run_top(force, tree, dry_run, json, allow_other_users)?
+        }
         Target::Sub(SubCommand::Clean { exclude }) => {
-            clean::run_clean(force, &exclude, dry_run, json)?
+            clean::run_clean(force, &exclude, dry_run, json, allow_other_users)?
         }
         Target::Sub(SubCommand::History {
             last,
@@ -37,7 +40,7 @@ fn main() -> anyhow::Result<()> {
             json,
         })?,
         Target::Sub(SubCommand::Project { name }) => {
-            project::run_project(name, force, dry_run, json)?
+            project::run_project(name, force, dry_run, json, allow_other_users)?
         }
         Target::Sub(SubCommand::Disk { top }) => disk::run_disk(top, json)?,
         Target::Sub(SubCommand::Cache) => cache::run_cache(json)?,
@@ -78,7 +81,7 @@ fn main() -> anyhow::Result<()> {
                 json,
             })?
         }
-        Target::Tui => tui::run()?,
+        Target::Tui => tui::run(allow_other_users)?,
     }
     Ok(())
 }

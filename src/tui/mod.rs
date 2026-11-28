@@ -19,7 +19,7 @@ use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
 
 use crate::history::{append_entry, entry_for_process, KillSignal};
-use crate::process::kill::{kill_pids_batch, KillOutcome};
+use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
 use crate::process::list::ProcessSnapshot;
 use crate::process::ports::listening_ports_cached;
 use crate::process::tree::collect_tree_pids;
@@ -30,7 +30,7 @@ enum Msg {
     Resources(Box<crate::tui::resources::ResourceSnapshot>),
 }
 
-pub fn run() -> anyhow::Result<()> {
+pub fn run(allow_other_users: bool) -> anyhow::Result<()> {
     enable_raw_mode()?;
     let mut stdout = stdout();
     execute!(stdout, EnterAlternateScreen)?;
@@ -39,6 +39,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let snapshot = ProcessSnapshot::new();
     let mut app = App::new(snapshot);
+    app.allow_other_users = allow_other_users;
 
     let (tx, rx) = mpsc::channel();
     spawn_port_loader(tx.clone());
@@ -362,7 +363,7 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
         .iter()
         .map(|(pid, name)| (*pid, name.as_str()))
         .collect();
-    let outcomes = kill_pids_batch(&target_refs, force)?;
+    let outcomes = kill_pids_batch(&target_refs, KillOptions::new(force, app.allow_other_users))?;
 
     let mut killed = 0;
     let mut results = Vec::new();
@@ -381,7 +382,7 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
             &name,
             ports.clone(),
             signal,
-            format!("{outcome:?}"),
+            outcome.to_string(),
             info,
         ));
         let result = crate::report::KillResult::new(mem, ports, outcome);
@@ -409,8 +410,21 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
             .join(", ");
         format!("; ports {list}")
     };
-    app.status =
-        format!("Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}");
+    let skipped: Vec<String> = results
+        .iter()
+        .filter_map(|result| match result.outcome {
+            KillOutcome::SkippedProtected(_) => Some(result.outcome.to_string()),
+            _ => None,
+        })
+        .collect();
+    let skip_hint = if skipped.is_empty() {
+        String::new()
+    } else {
+        format!("; skipped {}", skipped.join(", "))
+    };
+    app.status = format!(
+        "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
+    );
     let _ = io::Write::flush(&mut io::stdout());
     Ok(())
 }

@@ -1,6 +1,6 @@
 use crate::history::{append_entry, entry_for_process, KillSignal};
 use crate::json_output::{emit_json, ProjectJson};
-use crate::process::kill::{kill_pid, KillOutcome};
+use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
@@ -14,6 +14,7 @@ pub fn run_project(
     force: bool,
     dry_run: bool,
     json: bool,
+    allow_other_users: bool,
 ) -> anyhow::Result<()> {
     let mut procs = list_processes();
     let ports = listening_ports().unwrap_or_default();
@@ -26,7 +27,7 @@ pub fn run_project(
 
     match name {
         None => list_all(&groups),
-        Some(q) => kill_named(&groups, &q, force, dry_run, &procs),
+        Some(q) => kill_named(&groups, &q, force, dry_run, &procs, allow_other_users),
     }
 }
 
@@ -124,6 +125,7 @@ fn kill_named(
     force: bool,
     dry_run: bool,
     procs: &[crate::process::ProcessInfo],
+    allow_other_users: bool,
 ) -> anyhow::Result<()> {
     let hits = find_projects_by_name(groups, query);
     if hits.is_empty() {
@@ -181,7 +183,7 @@ fn kill_named(
     );
     if dry_run {
         let roots: Vec<u32> = g.processes.iter().map(|p| p.pid).collect();
-        let planned = plan_kills(procs, &roots, false);
+        let planned = plan_kills(procs, &roots, false, allow_other_users);
         print_dry_run(&planned, false);
         return Ok(());
     }
@@ -192,13 +194,17 @@ fn kill_named(
     let mut outcomes = Vec::new();
     for p in &g.processes {
         let mut use_force = force;
-        let mut outcome = kill_pid(p.pid, &p.name, use_force)?;
+        let mut outcome = kill_pid(
+            p.pid,
+            &p.name,
+            KillOptions::new(use_force, allow_other_users),
+        )?;
         if outcome == KillOutcome::StillAlive
             && !use_force
             && confirm(&format!("PID {} still alive. Force kill?", p.pid))?
         {
             use_force = true;
-            outcome = kill_pid(p.pid, &p.name, true)?;
+            outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
         }
         let signal = if use_force && outcome == KillOutcome::ForceKilled {
             KillSignal::Kill
@@ -210,7 +216,7 @@ fn kill_named(
             &p.name,
             p.ports.clone(),
             signal,
-            format!("{outcome:?}"),
+            outcome.to_string(),
             Some(p),
         ));
         println!(
