@@ -1,4 +1,13 @@
+use std::process::Command;
+
 use sweeper::cli::{Cli, SubCommand, Target};
+
+fn run_sw(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(args)
+        .output()
+        .expect("run sw")
+}
 
 #[test]
 fn bare_sw_is_tui() {
@@ -217,6 +226,68 @@ fn subcommand_watch_ports() {
             quiet: false,
         })
     );
+}
+
+#[test]
+fn unknown_flag_is_usage_error() {
+    for args in [
+        &["node", "--froce", "--dry-run"][..],
+        &["--froce", "--dry-run"][..],
+    ] {
+        let output = run_sw(args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--froce"),
+            "usage error should name the unknown flag, stderr:\n{stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains("Found"),
+            "unknown flag must not start a kill flow, stdout:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn version_flags_print_version() {
+    let expected = format!("sw {}", env!("CARGO_PKG_VERSION"));
+    for args in [
+        &["--version"][..],
+        &["-V"][..],
+        &["--version", "--dry-run"][..],
+    ] {
+        let output = run_sw(args);
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.trim(), expected, "{args:?} stdout:\n{stdout}");
+        assert!(
+            !stdout.contains("Found"),
+            "{args:?} must not start a kill flow"
+        );
+    }
+}
+
+#[test]
+fn double_dash_allows_hyphen_prefixed_name() {
+    let cli = Cli::parse_from(["sw", "--", "-weird-name"]);
+    assert_eq!(cli.target, Target::Name("-weird-name".into()));
+    assert!(!cli.force);
+    assert!(!cli.dry_run);
+
+    let with_dry_run = Cli::parse_from(["sw", "--dry-run", "--", "-weird-name"]);
+    assert_eq!(with_dry_run.target, Target::Name("-weird-name".into()));
+    assert!(with_dry_run.dry_run);
 }
 
 #[test]
