@@ -63,6 +63,8 @@ pub enum MemoryAction {
     long_about = "Sweeper (sw) — developer-focused process browser and safe killer.\n\n\
 Safety: default SIGTERM; SIGKILL only with --force or TUI K. Protected system daemons \
 cannot be killed. sw clean proposes leftovers — it never auto-kills.\n\n\
+One process name (`sw node`), or one or more ports (`sw :3000`, `sw :3000 :3001`). \
+A name together with a port, or more than one name, is a usage error (exit 2).\n\n\
 Run `sw doctor` to diagnose setup issues (permissions, port lookup, config paths).\n\n\
 Examples:\n  \
 sw                  TUI browser\n  \
@@ -93,7 +95,7 @@ pub struct CliArgs {
     #[command(subcommand)]
     subcommand: Option<RawSub>,
 
-    /// Positional targets: names and/or :ports (known flags after targets are allowed)
+    /// One process name, or one or more :ports (not both; not more than one name)
     // Unknown tokens that look like flags must not become search queries.
     // `allow_hyphen_values` stays off so clap rejects them before any positional;
     // a name that starts with `-` is still accepted after `--` (`sw -- -weird-name`).
@@ -360,37 +362,55 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
 
     let mut ports = Vec::new();
     let mut names = Vec::new();
-    for t in raw_targets {
+    for t in &raw_targets {
         if let Some(p) = t.strip_prefix(':') {
             if let Some(expanded) = parse_port_token(p) {
                 ports.extend(expanded);
                 continue;
             }
         }
-        names.push(t);
+        names.push(t.clone());
     }
 
+    if names.iter().any(|name| name.trim().is_empty()) {
+        return Err(blank_target_error(&raw_targets));
+    }
     if !ports.is_empty() && names.is_empty() {
         return Ok(Target::Ports(ports));
     }
     if ports.is_empty() && names.len() == 1 {
-        let name = names.remove(0);
-        reject_blank_name_query(&name)?;
-        return Ok(Target::Name(name));
+        return Ok(Target::Name(names.remove(0)));
     }
-    // Mixed or multiple names: treat first as name (MVP)
-    let name = names.into_iter().next().unwrap_or_default();
-    reject_blank_name_query(&name)?;
-    Ok(Target::Name(name))
+    Err(format!(
+        "only one process name, or one or more ports, is supported; got {}",
+        render_targets(&raw_targets)
+    ))
 }
 
-/// `sw ""` used to score every process. Blank input is a usage error instead.
-fn reject_blank_name_query(name: &str) -> Result<(), String> {
-    if name.trim().is_empty() {
-        Err("process query must not be empty or whitespace".into())
-    } else {
-        Ok(())
+/// A blank query is a usage error. When other targets were also given, name them
+/// so none of them disappear without a message.
+fn blank_target_error(raw_targets: &[String]) -> String {
+    let mut err = "process query must not be empty or whitespace".to_string();
+    if raw_targets.len() > 1 {
+        err.push_str("; got ");
+        err.push_str(&render_targets(raw_targets));
     }
+    err
+}
+
+fn render_targets(raw_targets: &[String]) -> String {
+    raw_targets
+        .iter()
+        .map(|token| {
+            if let Some(port) = token.strip_prefix(':') {
+                if parse_port_token(port).is_some() {
+                    return token.clone();
+                }
+            }
+            format!("'{token}'")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn parse_watch_ports(tokens: Vec<String>) -> Result<Vec<u16>, String> {
@@ -469,6 +489,39 @@ mod tests {
     fn blank_name_with_port_is_usage_error() {
         let err = resolve_target(None, vec![String::new(), ":3000".into()]).unwrap_err();
         assert!(err.contains("empty") || err.contains("whitespace"), "{err}");
+        assert!(
+            err.contains(":3000"),
+            "the port must be named so it is not dropped, got {err}"
+        );
+    }
+
+    #[test]
+    fn name_plus_blank_does_not_keep_the_name() {
+        let err = resolve_target(None, vec!["node".into(), String::new()]).unwrap_err();
+        assert!(err.contains("node"), "{err}");
+        assert!(err.contains("empty") || err.contains("whitespace"), "{err}");
+    }
+
+    #[test]
+    fn mixed_name_and_port_names_every_token() {
+        let err = resolve_target(None, vec!["node".into(), ":3000".into()]).unwrap_err();
+        assert!(err.contains("node") && err.contains(":3000"), "{err}");
+        assert!(
+            err.contains("only one process name"),
+            "error should state the supported form, got {err}"
+        );
+    }
+
+    #[test]
+    fn multiple_names_name_every_token() {
+        let err = resolve_target(None, vec!["node".into(), "python".into()]).unwrap_err();
+        assert!(err.contains("node") && err.contains("python"), "{err}");
+    }
+
+    #[test]
+    fn port_then_name_is_not_a_name_search() {
+        let err = resolve_target(None, vec![":3000".into(), "python".into()]).unwrap_err();
+        assert!(err.contains(":3000") && err.contains("python"), "{err}");
     }
 
     #[test]

@@ -184,10 +184,68 @@ fn subcommand_history_default() {
     );
 }
 
+fn assert_targets_rejected(args: &[&str], must_mention: &[&str]) {
+    let output = run_sw(args);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "args {args:?} should exit 2\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    for token in must_mention {
+        assert!(
+            stderr.contains(token),
+            "stderr should mention {token:?} so it is not dropped\nargs {args:?}\nstderr:\n{stderr}"
+        );
+    }
+    assert!(
+        !stdout.contains("Found") && !stdout.contains("Kill all"),
+        "rejected targets must not start a kill flow\nargs {args:?}\nstdout:\n{stdout}"
+    );
+}
+
 #[test]
-fn mixed_name_and_port_uses_first_name() {
-    let cli = Cli::parse_from(["sw", "node", ":3000"]);
-    assert_eq!(cli.target, Target::Name("node".into()));
+fn mixed_name_and_port_is_usage_error() {
+    assert_targets_rejected(&["node", ":3000", "--dry-run"], &["node", ":3000"]);
+    assert_targets_rejected(&[":3000", "node", "--dry-run"], &[":3000", "node"]);
+    assert_targets_rejected(&["--dry-run", "node", ":3000"], &["node", ":3000"]);
+    assert_targets_rejected(
+        &["node", ":3000-3002", "--dry-run"],
+        &["node", ":3000-3002"],
+    );
+    assert_targets_rejected(
+        &["node", ":3000", "python", "--dry-run"],
+        &["node", ":3000", "python"],
+    );
+}
+
+#[test]
+fn multiple_names_are_usage_error() {
+    assert_targets_rejected(&["node", "python", "--dry-run"], &["node", "python"]);
+    assert_targets_rejected(&["node", "--dry-run", "python"], &["node", "python"]);
+    assert_targets_rejected(
+        &["python", "node", "ruby", "--dry-run"],
+        &["python", "node", "ruby"],
+    );
+    assert_targets_rejected(&["node", ":notaport", "--dry-run"], &["node", ":notaport"]);
+}
+
+#[test]
+fn help_documents_mixed_and_multiple_targets() {
+    let output = run_sw(&["--help"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "sw --help failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains(
+            "A name together with a port, or more than one name, is a usage error (exit 2)."
+        ),
+        "help should document the target rule\n{stdout}"
+    );
 }
 
 #[test]

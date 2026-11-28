@@ -19,6 +19,8 @@ Default signal is SIGTERM. SIGKILL requires **--force** or TUI `K` after confirm
 
 A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
 
+Pass one process name, or one or more ports. A name together with a port, or more than one name, is a usage error (exit 2). Several ports (`sw :3000 :3001`, `sw :3000-3010`) are still accepted.
+
 ## COMMANDS
 
 **ports** (**p**)  
