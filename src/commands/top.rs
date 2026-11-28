@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use crate::history::{append_entry, entry_for_process, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
-use crate::process::list::list_processes;
+use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
 use crate::report;
@@ -17,7 +17,7 @@ pub fn run_top(
     json: bool,
     allow_other_users: bool,
 ) -> anyhow::Result<()> {
-    let procs = list_processes();
+    let procs = without_current_process(list_processes_with_cpu());
     let cpu_leaders = top_by_cpu(&procs, 10);
     let mem_leaders = top_by_memory(&procs, 10);
 
@@ -99,6 +99,12 @@ pub fn run_top(
     Ok(())
 }
 
+/// Drop this `sw` process so the measurement itself does not rank first.
+fn without_current_process(procs: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
+    let self_pid = std::process::id();
+    procs.into_iter().filter(|p| p.pid != self_pid).collect()
+}
+
 /// Sort processes by CPU descending and take the top `n`.
 pub fn top_by_cpu(procs: &[ProcessInfo], n: usize) -> Vec<ProcessInfo> {
     let mut sorted = procs.to_vec();
@@ -149,18 +155,33 @@ fn expand_targets(all: &[ProcessInfo], root: &ProcessInfo, tree: bool) -> Vec<Pr
 }
 
 fn print_leader(rank: usize, p: &ProcessInfo, memory_list: bool) {
+    println!("{}", format_leader(rank, p, memory_list));
+}
+
+fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
     let label = if memory_list {
         format!("m{rank}.")
     } else {
         format!("{rank}.")
     };
-    println!(
-        "{} {}  pid {}  {}",
-        style::dim(label),
-        style::process_name(&p.name),
-        style::pid(p.pid),
-        style::mem(format!("{:.0} MB", p.memory_mb()))
-    );
+    if memory_list {
+        format!(
+            "{} {}  pid {}  {}",
+            style::dim(label),
+            style::process_name(&p.name),
+            style::pid(p.pid),
+            style::mem(format!("{:.0} MB", p.memory_mb()))
+        )
+    } else {
+        format!(
+            "{} {}  pid {}  {}  {}",
+            style::dim(label),
+            style::process_name(&p.name),
+            style::pid(p.pid),
+            style::cpu(p.cpu),
+            style::mem(format!("{:.0} MB", p.memory_mb()))
+        )
+    }
 }
 
 fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Result<KillOutcome> {
@@ -237,6 +258,31 @@ mod tests {
         assert_eq!(parsed["cpu"][0]["rank"], 1);
         assert_eq!(parsed["cpu"][0]["pid"], 1);
         assert_eq!(parsed["memory"][0]["pid"], 2);
+    }
+
+    #[test]
+    fn cpu_section_prints_percentage_and_memory_section_does_not() {
+        std::env::set_var("NO_COLOR", "1");
+        let p = proc(7, 42.5, 16 * 1024 * 1024);
+        let cpu_line = format_leader(1, &p, false);
+        let mem_line = format_leader(1, &p, true);
+        assert!(
+            cpu_line.contains("42.5%"),
+            "CPU section should print the percentage: {cpu_line}"
+        );
+        assert!(
+            !mem_line.contains('%'),
+            "memory section keeps its existing columns: {mem_line}"
+        );
+    }
+
+    #[test]
+    fn top_excludes_the_running_sw_process() {
+        let self_pid = std::process::id();
+        let procs = vec![proc(self_pid, 99.0, 50_000), proc(2, 10.0, 100)];
+        let visible = without_current_process(procs);
+        assert!(visible.iter().all(|p| p.pid != self_pid));
+        assert_eq!(top_by_cpu(&visible, 10)[0].pid, 2);
     }
 
     #[test]

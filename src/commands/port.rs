@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::history::{append_entry, entry_for_process, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
-use crate::process::list::list_processes;
+use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{pids_for_port, pids_for_ports};
 use crate::process::tree::collect_tree_pids;
@@ -99,7 +99,7 @@ pub fn run_ports(
     dry_run: bool,
     allow_other_users: bool,
 ) -> anyhow::Result<()> {
-    let procs = list_processes();
+    let procs = list_processes_with_cpu();
     let (targets, unused) = collect_unique_targets(&procs, ports)?;
 
     for port in &unused {

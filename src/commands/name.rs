@@ -1,6 +1,6 @@
 use crate::history::{append_entry, entry_for_process, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
-use crate::process::list::{find_by_name_fuzzy, list_processes};
+use crate::process::list::{list_processes_with_cpu, select_name_matches_from};
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
@@ -17,7 +17,8 @@ pub fn run_name(
     dry_run: bool,
     allow_other_users: bool,
 ) -> anyhow::Result<()> {
-    let mut matches = find_by_name_fuzzy(query);
+    let all = list_processes_with_cpu();
+    let mut matches = select_name_matches_from(query, all.clone(), std::process::id());
     if matches.is_empty() {
         println!(
             "{}",
@@ -28,7 +29,6 @@ pub fn run_name(
     let listen = crate::process::ports::listening_ports().unwrap_or_default();
     crate::process::ports::merge_ports(&mut matches, &listen);
 
-    let all = list_processes();
     let targets = expand_targets(&all, &matches, tree);
 
     println!(
