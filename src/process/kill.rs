@@ -129,7 +129,7 @@ fn process_is_zombie(pid: u32) -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        sysinfo_is_zombie(pid)
+        ps_stat_is_zombie(pid)
     }
 }
 
@@ -143,14 +143,20 @@ fn linux_proc_is_zombie(pid: u32) -> bool {
         .is_some_and(|end| stat[end + 1..].trim_start().starts_with('Z'))
 }
 
+/// `proc_pidinfo` (what sysinfo uses) often fails for a zombie on macOS, so the
+/// process is missing from the snapshot. `ps` still prints `Z` for it.
 #[cfg(not(target_os = "linux"))]
-fn sysinfo_is_zombie(pid: u32) -> bool {
-    let mut system = System::new();
-    let spid = sysinfo::Pid::from_u32(pid);
-    system.refresh_processes(ProcessesToUpdate::Some(&[spid]), true);
-    system
-        .process(spid)
-        .is_some_and(|proc_| matches!(proc_.status(), sysinfo::ProcessStatus::Zombie))
+fn ps_stat_is_zombie(pid: u32) -> bool {
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    // The first character is the state. Later characters are flags (`Z`, `Zs`, `ZE`).
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .starts_with('Z')
 }
 
 fn signal_pid(pid: u32) -> std::result::Result<Pid, SkipReason> {
