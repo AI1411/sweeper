@@ -346,10 +346,23 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
         return Ok(Target::Ports(ports));
     }
     if ports.is_empty() && names.len() == 1 {
-        return Ok(Target::Name(names.remove(0)));
+        let name = names.remove(0);
+        reject_blank_name_query(&name)?;
+        return Ok(Target::Name(name));
     }
     // Mixed or multiple names: treat first as name (MVP)
-    Ok(Target::Name(names.into_iter().next().unwrap_or_default()))
+    let name = names.into_iter().next().unwrap_or_default();
+    reject_blank_name_query(&name)?;
+    Ok(Target::Name(name))
+}
+
+/// `sw ""` used to score every process. Blank input is a usage error instead.
+fn reject_blank_name_query(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        Err("process query must not be empty or whitespace".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn parse_watch_ports(tokens: Vec<String>) -> Result<Vec<u16>, String> {
@@ -402,5 +415,39 @@ mod tests {
     fn parse_invalid_range_returns_none() {
         assert_eq!(parse_port_token("3010-3000"), None);
         assert_eq!(parse_port_token(""), None);
+    }
+
+    #[test]
+    fn empty_name_query_is_usage_error() {
+        let err = resolve_target(None, vec![String::new()]).unwrap_err();
+        assert!(
+            err.contains("empty"),
+            "usage error should mention an empty query, got {err}"
+        );
+    }
+
+    #[test]
+    fn whitespace_only_name_query_is_usage_error() {
+        for query in [" ", "   ", "\t", "\n", " \t\n ", "\u{00A0}", "\u{3000}"] {
+            let err = resolve_target(None, vec![query.into()]).unwrap_err();
+            assert!(
+                err.contains("empty") || err.contains("whitespace"),
+                "query {query:?} should be a usage error, got {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn blank_name_with_port_is_usage_error() {
+        let err = resolve_target(None, vec![String::new(), ":3000".into()]).unwrap_err();
+        assert!(err.contains("empty") || err.contains("whitespace"), "{err}");
+    }
+
+    #[test]
+    fn name_with_surrounding_spaces_is_not_blank() {
+        assert_eq!(
+            resolve_target(None, vec![" node ".into()]).unwrap(),
+            Target::Name(" node ".into())
+        );
     }
 }

@@ -17,6 +17,8 @@ Sweeper is a developer-focused CLI and TUI for finding leftover dev processes an
 
 Default signal is SIGTERM. SIGKILL requires **--force** or TUI `K` after confirmation.
 
+A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
+
 ## COMMANDS
 
 **ports** (**p**)  
