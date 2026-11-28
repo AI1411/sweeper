@@ -15,7 +15,7 @@ use crate::memory::{
     format_reclaim_result, LiveReclaimBackend, ReclaimEstimate, ReclaimResult,
 };
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
-use crate::process::list::list_processes;
+use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
 use crate::style;
@@ -27,7 +27,7 @@ pub fn run_clean(
     json: bool,
     allow_other_users: bool,
 ) -> anyhow::Result<()> {
-    let mut procs = list_processes();
+    let mut procs = list_processes_with_cpu();
     let ports = listening_ports().unwrap_or_default();
     merge_ports(&mut procs, &ports);
     let mut proposals = propose_leftovers(&procs, &ports);

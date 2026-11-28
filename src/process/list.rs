@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use sysinfo::{ProcessStatus, ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 use super::types::ProcessInfo;
 
@@ -18,10 +18,7 @@ impl ProcessSnapshot {
 
     pub fn list_processes(&mut self) -> Vec<ProcessInfo> {
         self.sys.refresh_processes(ProcessesToUpdate::All, true);
-        let mut out = collect_processes(&self.sys);
-        out.sort_by_key(|a| a.name.to_lowercase());
-        sort_processes_for_display(&mut out);
-        out
+        sorted_process_list(&self.sys)
     }
 
     pub fn refresh_process_list(&mut self, procs: &mut Vec<ProcessInfo>) {
@@ -102,8 +99,56 @@ fn reconcile_process_list(procs: &mut Vec<ProcessInfo>, sys: &System) {
     procs.retain(|p| alive.contains(&p.pid));
 }
 
+/// List processes without sampling CPU.
+///
+/// `cpu` stays `0.0`, and this does not wait. Commands that display CPU or
+/// branch on it (`sw top`, `sw clean`, and the name and port tables) use
+/// [`list_processes_with_cpu`].
 pub fn list_processes() -> Vec<ProcessInfo> {
-    ProcessSnapshot::new().list_processes()
+    sorted_process_list(&sample_system(false))
+}
+
+/// List processes with CPU usage sampled across two refreshes.
+///
+/// The measured refreshes are at least [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`]
+/// apart, which is the shortest gap sysinfo can turn into a usage percentage.
+pub fn list_processes_with_cpu() -> Vec<ProcessInfo> {
+    sorted_process_list(&sample_system(true))
+}
+
+fn sample_system(measure_cpu: bool) -> System {
+    sample_system_with(measure_cpu, std::thread::sleep)
+}
+
+/// Gap between the CPU baseline and the sample that reads it.
+///
+/// sysinfo ignores a gap that is not strictly longer than
+/// [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`].
+fn cpu_sample_interval() -> std::time::Duration {
+    sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(1)
+}
+
+fn sample_system_with(measure_cpu: bool, pause: impl FnOnce(std::time::Duration)) -> System {
+    let mut sys = System::new();
+    let kind = ProcessRefreshKind::everything();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    if measure_cpu {
+        // macOS creates the process entry on the first refresh and only stores
+        // CPU times on the next one, so a percentage needs one more refresh
+        // after the baseline. Linux already stored that baseline above.
+        #[cfg(target_os = "macos")]
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        pause(cpu_sample_interval());
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+    }
+    sys
+}
+
+fn sorted_process_list(sys: &System) -> Vec<ProcessInfo> {
+    let mut out = collect_processes(sys);
+    out.sort_by_key(|a| a.name.to_lowercase());
+    sort_processes_for_display(&mut out);
+    out
 }
 
 /// Developer-centric ordering: listeners first, then memory, CPU, name.
@@ -308,8 +353,7 @@ pub fn select_name_matches(query: &str, procs: Vec<ProcessInfo>) -> Vec<ProcessI
 }
 
 pub fn find_by_name_fuzzy(query: &str) -> Vec<ProcessInfo> {
-    let procs = list_processes();
-    select_name_matches_from(query, procs, std::process::id())
+    select_name_matches_from(query, list_processes_with_cpu(), std::process::id())
 }
 
 /// `self_pid` plus every parent reached through `ppid`. The walk stops at pid 0,
@@ -334,7 +378,7 @@ fn self_and_ancestor_pids(procs: &[ProcessInfo], self_pid: u32) -> HashSet<u32> 
 ///
 /// The running `sw <query>` process, and a shell whose arguments contain that
 /// query, would otherwise match their own command line.
-fn select_name_matches_from(
+pub(crate) fn select_name_matches_from(
     query: &str,
     procs: Vec<ProcessInfo>,
     self_pid: u32,
@@ -621,6 +665,23 @@ mod tests {
     #[test]
     fn list_processes_returns_something() {
         assert!(!list_processes().is_empty());
+    }
+
+    #[test]
+    fn cpu_sampling_skips_the_wait_when_cpu_is_not_needed() {
+        let mut waits = Vec::new();
+        let _ = sample_system_with(false, |delay| waits.push(delay));
+        assert!(
+            waits.is_empty(),
+            "commands that do not need CPU should not wait, paused {waits:?}"
+        );
+    }
+
+    #[test]
+    fn cpu_sampling_waits_at_least_the_minimum_interval() {
+        let mut waits = Vec::new();
+        let _ = sample_system_with(true, |delay| waits.push(delay));
+        assert_eq!(waits, vec![cpu_sample_interval()]);
     }
 
     fn fixture_proc(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
