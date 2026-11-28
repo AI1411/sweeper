@@ -414,9 +414,9 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
     let skipped: Vec<String> = results
         .iter()
         .filter_map(|result| match result.outcome {
-            KillOutcome::SkippedProtected(_) | KillOutcome::AlreadyGone => {
-                Some(result.outcome.to_string())
-            }
+            KillOutcome::SkippedProtected(_)
+            | KillOutcome::AlreadyGone
+            | KillOutcome::PermissionDenied => Some(result.outcome.to_string()),
             _ => None,
         })
         .collect();

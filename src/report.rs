@@ -19,18 +19,22 @@ impl KillResult {
     }
 
     pub fn is_success(&self) -> bool {
-        matches!(
-            self.outcome,
-            KillOutcome::Terminated | KillOutcome::ForceKilled
-        )
+        outcome_succeeded(self.outcome)
     }
+}
+
+fn outcome_succeeded(outcome: KillOutcome) -> bool {
+    matches!(
+        outcome,
+        KillOutcome::Terminated | KillOutcome::ForceKilled | KillOutcome::AlreadyExited
+    )
 }
 
 /// Sum memory for successful kills only (estimate from pre-kill snapshot).
 pub fn freed_bytes(outcomes: &[(u64, KillOutcome)]) -> u64 {
     outcomes
         .iter()
-        .filter(|(_, o)| matches!(o, KillOutcome::Terminated | KillOutcome::ForceKilled))
+        .filter(|(_, outcome)| outcome_succeeded(*outcome))
         .map(|(bytes, _)| *bytes)
         .sum()
 }
@@ -145,5 +149,16 @@ mod tests {
     fn released_ports_empty_when_no_success() {
         let results = [KillResult::new(100, vec![3000], KillOutcome::StillAlive)];
         assert!(released_ports(&results).is_empty());
+    }
+
+    #[test]
+    fn already_exited_is_success_and_permission_denied_is_not() {
+        let rows = [
+            (40u64, KillOutcome::AlreadyExited),
+            (10, KillOutcome::PermissionDenied),
+        ];
+        assert_eq!(freed_bytes(&rows), 40);
+        assert!(KillResult::new(40, vec![1], KillOutcome::AlreadyExited).is_success());
+        assert!(!KillResult::new(10, vec![1], KillOutcome::PermissionDenied).is_success());
     }
 }

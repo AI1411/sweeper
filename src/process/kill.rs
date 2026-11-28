@@ -3,6 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+use nix::errno::Errno;
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
 use sysinfo::{ProcessesToUpdate, System};
@@ -20,6 +21,10 @@ pub enum KillOutcome {
     SkippedProtected(SkipReason),
     /// The snapshot no longer matches the live PID, so nothing was signaled.
     AlreadyGone,
+    /// `kill(2)` returned `ESRCH`. The process had already exited.
+    AlreadyExited,
+    /// `kill(2)` returned `EPERM`. Later targets are still signaled.
+    PermissionDenied,
 }
 
 impl fmt::Display for KillOutcome {
@@ -30,6 +35,8 @@ impl fmt::Display for KillOutcome {
             Self::StillAlive => write!(f, "StillAlive"),
             Self::SkippedProtected(reason) => write!(f, "SkippedProtected ({reason})"),
             Self::AlreadyGone => write!(f, "AlreadyGone"),
+            Self::AlreadyExited => write!(f, "AlreadyExited"),
+            Self::PermissionDenied => write!(f, "PermissionDenied"),
         }
     }
 }
@@ -60,9 +67,11 @@ pub struct ProcessIdentity {
 
 type KillHook = Box<dyn Fn(u32, &str, bool) -> Result<KillOutcome> + Send + Sync>;
 type IdentityHook = Box<dyn Fn(u32) -> Option<ProcessIdentity> + Send + Sync>;
+type SignalHook = Box<dyn Fn(u32, Signal) -> std::result::Result<(), Errno> + Send + Sync>;
 
 static KILL_HOOK: OnceLock<Mutex<Option<KillHook>>> = OnceLock::new();
 static IDENTITY_HOOK: OnceLock<Mutex<Option<IdentityHook>>> = OnceLock::new();
+static SIGNAL_HOOK: OnceLock<Mutex<Option<SignalHook>>> = OnceLock::new();
 
 const BATCH_TERM_WAIT: Duration = Duration::from_secs(2);
 
@@ -72,6 +81,15 @@ fn hook_slot() -> &'static Mutex<Option<KillHook>> {
 
 fn identity_slot() -> &'static Mutex<Option<IdentityHook>> {
     IDENTITY_HOOK.get_or_init(|| Mutex::new(None))
+}
+
+fn signal_slot() -> &'static Mutex<Option<SignalHook>> {
+    SIGNAL_HOOK.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+fn set_signal_hook(hook: Option<SignalHook>) {
+    *signal_slot().lock().unwrap_or_else(|err| err.into_inner()) = hook;
 }
 
 /// Test-only hook for integration tests. Clears when `None`.
@@ -122,6 +140,10 @@ pub fn kill_pid(pid: u32, name: &str, start_time: u64, opts: KillOptions) -> Res
 /// Immediately before SIGTERM, and again before SIGKILL, the live name and
 /// start time must still match the snapshot. A miss is
 /// [`KillOutcome::AlreadyGone`] and is not signaled.
+///
+/// `ESRCH` is [`KillOutcome::AlreadyExited`] and `EPERM` is
+/// [`KillOutcome::PermissionDenied`]. Both stay in the returned list, and the
+/// remaining targets are still signaled.
 pub fn kill_pids_batch(
     targets: &[(u32, &str, u64)],
     opts: KillOptions,
@@ -163,10 +185,19 @@ fn kill_pids_batch_with_guard(
                 continue;
             }
         };
-        emit_signal(pid, raw, Signal::SIGTERM, name, force, verify)?;
-        let idx = outcomes.len();
-        outcomes.push((pid, None));
-        pending.push((idx, raw, name, start_time));
+        match emit_signal(pid, raw, Signal::SIGTERM, name, force, verify)? {
+            SignalEffect::Delivered => {
+                let idx = outcomes.len();
+                outcomes.push((pid, None));
+                pending.push((idx, raw, name, start_time));
+            }
+            SignalEffect::AlreadyExited => {
+                outcomes.push((pid, Some(KillOutcome::AlreadyExited)));
+            }
+            SignalEffect::PermissionDenied => {
+                outcomes.push((pid, Some(KillOutcome::PermissionDenied)));
+            }
+        }
     }
 
     if !pending.is_empty() && !verify {
@@ -188,14 +219,19 @@ fn kill_pids_batch_with_guard(
                         KillOutcome::Terminated
                     }
                 } else {
-                    emit_signal(pid, raw, Signal::SIGKILL, name, force, verify)?;
-                    if !verify {
-                        thread::sleep(Duration::from_millis(200));
-                    }
-                    if target_alive(pid, verify) {
-                        KillOutcome::StillAlive
-                    } else {
-                        KillOutcome::ForceKilled
+                    match emit_signal(pid, raw, Signal::SIGKILL, name, force, verify)? {
+                        SignalEffect::AlreadyExited => KillOutcome::AlreadyExited,
+                        SignalEffect::PermissionDenied => KillOutcome::PermissionDenied,
+                        SignalEffect::Delivered => {
+                            if !verify {
+                                thread::sleep(Duration::from_millis(200));
+                            }
+                            if target_alive(pid, verify) {
+                                KillOutcome::StillAlive
+                            } else {
+                                KillOutcome::ForceKilled
+                            }
+                        }
                     }
                 }
             }
@@ -289,6 +325,33 @@ fn call_identity_hook(pid: u32) -> Option<Option<ProcessIdentity>> {
     Some(result)
 }
 
+enum SignalEffect {
+    Delivered,
+    AlreadyExited,
+    PermissionDenied,
+}
+
+fn classify_signal(pid: u32, result: std::result::Result<(), Errno>) -> Result<SignalEffect> {
+    match result {
+        Ok(()) => Ok(SignalEffect::Delivered),
+        Err(Errno::ESRCH) => Ok(SignalEffect::AlreadyExited),
+        Err(Errno::EPERM) => Ok(SignalEffect::PermissionDenied),
+        Err(err) => Err(SweeperError::Kill(pid, err.to_string())),
+    }
+}
+
+/// `Some` when a test installed a stand-in for `kill(2)`.
+fn signal_hook_effect(pid: u32, signal: Signal) -> Option<Result<SignalEffect>> {
+    let hook = {
+        let mut slot = signal_slot().lock().unwrap_or_else(|err| err.into_inner());
+        slot.take()
+    };
+    let hook = hook?;
+    let result = hook(pid, signal);
+    *signal_slot().lock().unwrap_or_else(|err| err.into_inner()) = Some(hook);
+    Some(classify_signal(pid, result))
+}
+
 fn emit_signal(
     pid: u32,
     raw: Pid,
@@ -296,17 +359,20 @@ fn emit_signal(
     name: &str,
     force: bool,
     verify: bool,
-) -> Result<()> {
+) -> Result<SignalEffect> {
+    if let Some(effect) = signal_hook_effect(pid, signal) {
+        return effect;
+    }
     if verify {
         return match hook_outcome(pid, name, force)? {
-            Some(_) => Ok(()),
+            Some(_) => Ok(SignalEffect::Delivered),
             None => Err(SweeperError::Kill(
                 pid,
                 "process identity hook set without a kill hook".into(),
             )),
         };
     }
-    kill(raw, signal).map_err(|e| SweeperError::Kill(pid, e.to_string()))
+    classify_signal(pid, kill(raw, signal))
 }
 
 fn hook_outcome(pid: u32, name: &str, force: bool) -> Result<Option<KillOutcome>> {
@@ -327,6 +393,8 @@ fn hook_outcome(pid: u32, name: &str, force: bool) -> Result<Option<KillOutcome>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::{append_entry_at, load_entries_at, HistoryEntry, KillSignal};
+    use crate::report::{format_kill_summary, KillResult};
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -343,6 +411,7 @@ mod tests {
         fn drop(&mut self) {
             set_kill_hook(None);
             set_process_identity_hook(None);
+            set_signal_hook(None);
         }
     }
 
@@ -619,5 +688,202 @@ mod tests {
         let forced = kill_pid(42_505, "node", 1_000, opts(true)).unwrap();
         assert_eq!(forced, KillOutcome::StillAlive);
         assert_eq!(calls.load(Ordering::SeqCst), 2, "SIGTERM then SIGKILL");
+    }
+
+    #[test]
+    fn esrch_and_eperm_do_not_abort_the_batch() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let calls_hook = Arc::clone(&calls);
+        let lookups = Arc::new(Mutex::new(HashMap::<u32, usize>::new()));
+        let lookups_hook = Arc::clone(&lookups);
+        set_process_identity_hook(Some(Box::new(move |pid| {
+            let mut seen = lookups_hook.lock().unwrap_or_else(|err| err.into_inner());
+            let n = seen.entry(pid).or_insert(0);
+            *n += 1;
+            let n = *n;
+            drop(seen);
+            // The signaled process is gone on the re-check, which is Terminated.
+            if pid == 42_701 && n > 1 {
+                None
+            } else {
+                node_at(1_000)
+            }
+        })));
+        set_signal_hook(Some(Box::new(move |pid, signal| {
+            calls_hook
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push((pid, signal));
+            match pid {
+                42_701 => Ok(()),
+                42_702 => Err(Errno::ESRCH),
+                42_703 => Err(Errno::EPERM),
+                other => panic!("unexpected pid {other}"),
+            }
+        })));
+
+        let results = kill_pids_batch_with_guard(
+            &[
+                (42_701, "node", 1_000),
+                (42_702, "node", 1_000),
+                (42_703, "node", 1_000),
+            ],
+            false,
+            &fixed_guard(false),
+        )
+        .expect("ESRCH and EPERM stay in the batch result");
+
+        assert_eq!(
+            results,
+            vec![
+                (42_701, KillOutcome::Terminated),
+                (42_702, KillOutcome::AlreadyExited),
+                (42_703, KillOutcome::PermissionDenied),
+            ]
+        );
+        assert_eq!(
+            *calls.lock().unwrap_or_else(|err| err.into_inner()),
+            vec![
+                (42_701, Signal::SIGTERM),
+                (42_702, Signal::SIGTERM),
+                (42_703, Signal::SIGTERM),
+            ]
+        );
+        assert_eq!(results[1].1.to_string(), "AlreadyExited");
+        assert_eq!(results[2].1.to_string(), "PermissionDenied");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let history_path = dir.path().join("history.json");
+        let summary_rows: Vec<KillResult> = results
+            .iter()
+            .map(|(pid, outcome)| {
+                let ports = if *outcome == KillOutcome::PermissionDenied {
+                    vec![8080]
+                } else {
+                    vec![3000]
+                };
+                append_entry_at(
+                    &history_path,
+                    HistoryEntry::new(
+                        *pid,
+                        "node",
+                        ports.clone(),
+                        KillSignal::Term,
+                        outcome.to_string(),
+                    ),
+                )
+                .expect("history");
+                KillResult::new(50 * 1024 * 1024, ports, *outcome)
+            })
+            .collect();
+        let entries = load_entries_at(&history_path).expect("load history");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.pid, entry.result.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (42_701, "Terminated"),
+                (42_702, "AlreadyExited"),
+                (42_703, "PermissionDenied"),
+            ]
+        );
+        assert_eq!(summary_rows.len(), 3, "summary includes every target");
+        assert!(
+            summary_rows[1].is_success(),
+            "ESRCH is a successful outcome"
+        );
+        assert!(!summary_rows[2].is_success());
+        let summary = format_kill_summary(&summary_rows);
+        assert!(summary.contains("Terminated 2 process(es)"));
+        assert!(summary.contains(":3000"));
+        assert!(!summary.contains(":8080"));
+    }
+
+    #[test]
+    fn sigkill_esrch_and_eperm_still_signal_later_targets() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let calls_hook = Arc::clone(&calls);
+        set_process_identity_hook(Some(Box::new(|_| node_at(1_000))));
+        set_signal_hook(Some(Box::new(move |pid, signal| {
+            calls_hook
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push((pid, signal));
+            match (pid, signal) {
+                (_, Signal::SIGTERM) => Ok(()),
+                (42_801, Signal::SIGKILL) => Err(Errno::ESRCH),
+                (42_802, Signal::SIGKILL) => Err(Errno::EPERM),
+                (42_803, Signal::SIGKILL) => Ok(()),
+                other => panic!("unexpected signal {other:?}"),
+            }
+        })));
+
+        let results = kill_pids_batch_with_guard(
+            &[
+                (42_801, "node", 1_000),
+                (42_802, "node", 1_000),
+                (42_803, "node", 1_000),
+            ],
+            true,
+            &fixed_guard(false),
+        )
+        .expect("SIGKILL errno does not abort the batch");
+
+        assert_eq!(
+            results,
+            vec![
+                (42_801, KillOutcome::AlreadyExited),
+                (42_802, KillOutcome::PermissionDenied),
+                (42_803, KillOutcome::StillAlive),
+            ]
+        );
+        assert_eq!(
+            *calls.lock().unwrap_or_else(|err| err.into_inner()),
+            vec![
+                (42_801, Signal::SIGTERM),
+                (42_802, Signal::SIGTERM),
+                (42_803, Signal::SIGTERM),
+                (42_801, Signal::SIGKILL),
+                (42_802, Signal::SIGKILL),
+                (42_803, Signal::SIGKILL),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_signal_errors_still_fail_before_later_targets() {
+        let _lock = hook_test_lock();
+        let _clear = ClearHooks;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let calls_hook = Arc::clone(&calls);
+        set_process_identity_hook(Some(Box::new(|_| node_at(1_000))));
+        set_signal_hook(Some(Box::new(move |pid, signal| {
+            calls_hook
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .push((pid, signal));
+            match pid {
+                42_901 => Err(Errno::EINVAL),
+                42_902 => Ok(()),
+                other => panic!("unexpected pid {other}"),
+            }
+        })));
+
+        let err = kill_pids_batch_with_guard(
+            &[(42_901, "node", 1_000), (42_902, "node", 1_000)],
+            false,
+            &fixed_guard(false),
+        )
+        .expect_err("EINVAL is still a batch error");
+        assert!(matches!(err, SweeperError::Kill(42_901, _)));
+        assert_eq!(
+            *calls.lock().unwrap_or_else(|err| err.into_inner()),
+            vec![(42_901, Signal::SIGTERM)]
+        );
     }
 }
