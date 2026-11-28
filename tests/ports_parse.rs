@@ -57,3 +57,17 @@ fn ignores_proc_net_tcp_non_listen() {
 fn listening_ports_native_on_linux() {
     sweeper::process::ports::listening_ports().expect("ports");
 }
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn listening_ports_includes_test_listener() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("local addr").port();
+    let pid = std::process::id();
+    sweeper::process::ports::clear_port_cache();
+    let pairs = sweeper::process::ports::listening_ports_cached(true).expect("listening ports");
+    assert!(
+        pairs.iter().any(|(p, proc)| *p == port && *proc == pid),
+        "listening_ports missing {port} pid {pid}; saw {pairs:?}"
+    );
+}

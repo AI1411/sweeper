@@ -96,21 +96,50 @@ fn check_binary() -> DiagnosticCheck {
 }
 
 fn check_native_ports() -> DiagnosticCheck {
+    // Hold a listener open, then ask the native lookup (not the lsof fallback)
+    // whether it can see this process. A static pass on `Ok` hid the macOS bug
+    // where libproc returned an empty list.
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").ok();
+    let probe_port = probe
+        .as_ref()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|addr| addr.port());
+    let pid = std::process::id();
+
     match ports_native::try_listening_ports() {
         None => DiagnosticCheck {
             name: "native port lookup".into(),
             status: CheckStatus::Warn,
             message: "unavailable on this platform; relies on lsof fallback".into(),
         },
-        Some(Ok(_)) => DiagnosticCheck {
-            name: "native port lookup".into(),
-            status: CheckStatus::Pass,
-            message: native_port_message(),
-        },
         Some(Err(e)) => DiagnosticCheck {
             name: "native port lookup".into(),
             status: CheckStatus::Warn,
             message: format!("native lookup failed ({e}); lsof fallback may be used"),
+        },
+        Some(Ok(pairs)) => match probe_port {
+            Some(port) if pairs.iter().any(|(p, proc)| *p == port && *proc == pid) => {
+                DiagnosticCheck {
+                    name: "native port lookup".into(),
+                    status: CheckStatus::Pass,
+                    message: format!(
+                        "{}; self-check saw listener {port}",
+                        native_port_message()
+                    ),
+                }
+            }
+            Some(port) => DiagnosticCheck {
+                name: "native port lookup".into(),
+                status: CheckStatus::Fail,
+                message: format!(
+                    "self-check did not see this process listening on {port}; lsof fallback may be used"
+                ),
+            },
+            None => DiagnosticCheck {
+                name: "native port lookup".into(),
+                status: CheckStatus::Warn,
+                message: "could not bind a port for the native lookup self-check".into(),
+            },
         },
     }
 }
@@ -342,5 +371,31 @@ mod tests {
         let check = check_binary();
         assert_eq!(check.status, CheckStatus::Pass);
         assert!(!check.message.is_empty());
+    }
+
+    #[test]
+    fn native_port_check_runs_listener_self_check() {
+        let check = check_native_ports();
+        assert_ne!(check.message, "libproc");
+        assert_ne!(check.message, "/proc/net/tcp");
+        match check.status {
+            CheckStatus::Pass => {
+                assert!(
+                    check.message.contains("self-check saw listener"),
+                    "{}",
+                    check.message
+                );
+            }
+            CheckStatus::Fail => {
+                assert!(
+                    check.message.contains("self-check did not see"),
+                    "{}",
+                    check.message
+                );
+            }
+            CheckStatus::Warn => {
+                assert!(!check.message.is_empty());
+            }
+        }
     }
 }
