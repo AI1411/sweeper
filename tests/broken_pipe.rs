@@ -2,13 +2,15 @@
 //!
 //! Rust ignores `SIGPIPE`, so `println!` turns `EPIPE` into
 //! `failed printing to stdout: Broken pipe`. These tests close the read end
-//! before the process writes and require stderr to stay empty. `sw ports` may
-//! print one lsof fallback note when native lookup is unavailable; that note
-//! is not a panic.
+//! before the process writes. Stderr must be empty aside from the optional
+//! lsof fallback note, which is printed when native port lookup is unavailable
+//! and is not a panic.
 
 use std::process::{Command, Stdio};
 
 use nix::unistd::pipe;
+
+const LSOF_FALLBACK_NOTE: &str = "note: native port lookup unavailable; falling back to lsof";
 
 fn run_with_closed_stdout(args: &[&str]) -> std::process::Output {
     let (read_end, write_end) = pipe().expect("open pipe");
@@ -24,46 +26,34 @@ fn run_with_closed_stdout(args: &[&str]) -> std::process::Output {
         .unwrap_or_else(|err| panic!("spawn sw {args:?}: {err}"))
 }
 
-const LSOF_FALLBACK_NOTE: &str = "note: native port lookup unavailable; falling back to lsof";
-
-fn assert_no_broken_pipe_panic(args: &[&str], stderr: &str) {
-    assert!(
-        !stderr.contains("panicked") && !stderr.contains("Broken pipe"),
-        "sw {} with stdout closed early should not panic\nstderr:\n{stderr}",
-        args.join(" ")
-    );
+fn stderr_without_port_note(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| *line != LSOF_FALLBACK_NOTE)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
 fn listing_commands_closed_pipe_has_empty_stderr() {
     for args in [
         &["history"][..],
+        &["ports"][..],
         &["top", "--dry-run"][..],
         &["project"][..],
     ] {
         let output = run_with_closed_stdout(args);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_no_broken_pipe_panic(args, &stderr);
         assert!(
-            stderr.is_empty(),
+            !stderr.contains("panicked") && !stderr.contains("Broken pipe"),
+            "sw {} with stdout closed early should not panic\nstderr:\n{stderr}",
+            args.join(" ")
+        );
+        let rest = stderr_without_port_note(&stderr);
+        assert!(
+            rest.is_empty(),
             "sw {} with stdout closed early should not panic\nstderr:\n{stderr}",
             args.join(" ")
         );
     }
-}
-
-#[test]
-fn ports_closed_pipe_does_not_panic() {
-    let args = &["ports"][..];
-    let output = run_with_closed_stdout(args);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_no_broken_pipe_panic(args, &stderr);
-    let extra: Vec<_> = stderr
-        .lines()
-        .filter(|line| *line != LSOF_FALLBACK_NOTE)
-        .collect();
-    assert!(
-        extra.is_empty(),
-        "sw ports stderr should only be the optional lsof note, got:\n{stderr}"
-    );
 }
