@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- `sw <name>` selects exact, prefix, and substring matches on the process name, plus command-line substrings. Subsequence matches stay in the TUI search only. Command-line-only rows are marked `cmd`.
 - CLI kill flows share an inspect-then-select loop: numbered rows show port and project, then `all` / `1-3` / `high` / `q`.
 - `sw node` merges listening ports into the match list so you can tell which Node is which.
 - TUI: type to search without `/` first; PID digits match; help footer stays visible when the detail panel is closed; footer no longer doubles brackets.

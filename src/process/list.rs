@@ -190,31 +190,76 @@ pub fn refresh_process_list(procs: &mut Vec<ProcessInfo>) {
     ProcessSnapshot::new().refresh_process_list(procs);
 }
 
-/// Score a query against process name and command. Higher is better; 0 means no match.
+/// Why `sw <name>` selected a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameMatchReason {
+    /// Exact, prefix, or substring match on the process name.
+    Name,
+    /// Substring match on the command line, and not on the process name.
+    Command,
+    /// Not selected by the kill path.
+    None,
+}
+
+/// Classify a kill-path query. Subsequence hits are [`NameMatchReason::None`].
+pub fn name_match_reason(query: &str, name: &str, command: Option<&str>) -> NameMatchReason {
+    if query.is_empty() {
+        return NameMatchReason::Name;
+    }
+    let q = query.to_lowercase();
+    let n = name.to_lowercase();
+    if n == q || n.starts_with(&q) || n.contains(&q) {
+        return NameMatchReason::Name;
+    }
+    if let Some(cmd) = command {
+        if cmd.to_lowercase().contains(&q) {
+            return NameMatchReason::Command;
+        }
+    }
+    NameMatchReason::None
+}
+
+/// Score a query for the kill path (`sw <name>`). Higher is better; 0 means no match.
+///
+/// Accepts an exact, prefix, or substring match on the process name, and a
+/// substring match on the command line. Subsequence matches score 0. Interactive
+/// filtering uses [`score_name_match_interactive`].
 pub fn score_name_match(query: &str, name: &str, command: Option<&str>) -> u32 {
     if query.is_empty() {
         return 1;
     }
+    match name_match_reason(query, name, command) {
+        NameMatchReason::Name => {
+            let q = query.to_lowercase();
+            let n = name.to_lowercase();
+            if n == q {
+                1000
+            } else if n.starts_with(&q) {
+                800
+            } else {
+                600
+            }
+        }
+        NameMatchReason::Command => 400,
+        NameMatchReason::None => 0,
+    }
+}
+
+/// Score a query for interactive TUI filtering.
+///
+/// Same ranking as [`score_name_match`], then a subsequence match on the name
+/// (300) or the command line (200).
+pub fn score_name_match_interactive(query: &str, name: &str, command: Option<&str>) -> u32 {
+    let strict = score_name_match(query, name, command);
+    if strict > 0 {
+        return strict;
+    }
     let q = query.to_lowercase();
-    let n = name.to_lowercase();
-    if n == q {
-        return 1000;
-    }
-    if n.starts_with(&q) {
-        return 800;
-    }
-    if n.contains(&q) {
-        return 600;
-    }
-    if subsequence_match(&q, &n) {
+    if subsequence_match(&q, &name.to_lowercase()) {
         return 300;
     }
     if let Some(cmd) = command {
-        let c = cmd.to_lowercase();
-        if c.contains(&q) {
-            return 400;
-        }
-        if subsequence_match(&q, &c) {
+        if subsequence_match(&q, &cmd.to_lowercase()) {
             return 200;
         }
     }
@@ -240,8 +285,12 @@ pub fn name_matches(query: &str, name: &str, command: Option<&str>) -> bool {
     score_name_match(query, name, command) > 0
 }
 
-pub fn find_by_name_fuzzy(query: &str) -> Vec<ProcessInfo> {
-    let mut matches: Vec<(u32, ProcessInfo)> = list_processes()
+/// Kill-path selection for `sw <name>`, sorted best match first.
+///
+/// Keeps exact, prefix, and substring name matches, plus command-line substrings.
+/// Subsequence-only rows are dropped.
+pub fn select_name_matches(query: &str, procs: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
+    let mut matches: Vec<(u32, ProcessInfo)> = procs
         .into_iter()
         .filter_map(|p| {
             let score = score_name_match(query, &p.name, p.command.as_deref());
@@ -254,6 +303,10 @@ pub fn find_by_name_fuzzy(query: &str) -> Vec<ProcessInfo> {
             .then_with(|| a.1.pid.cmp(&b.1.pid))
     });
     matches.into_iter().map(|(_, p)| p).collect()
+}
+
+pub fn find_by_name_fuzzy(query: &str) -> Vec<ProcessInfo> {
+    select_name_matches(query, list_processes())
 }
 
 #[cfg(test)]
@@ -294,9 +347,11 @@ mod tests {
 
     #[test]
     fn fuzzy_subsequence_matches_next_server() {
-        assert!(score_name_match("nxt", "next-server", None) > 0);
+        assert_eq!(score_name_match("nxt", "next-server", None), 0);
+        assert!(score_name_match_interactive("nxt", "next-server", None) > 0);
         assert!(
-            score_name_match("nxt", "next-server", None) > score_name_match("nxt", "nginx", None)
+            score_name_match_interactive("nxt", "next-server", None)
+                > score_name_match_interactive("nxt", "nginx", None)
         );
     }
 
@@ -304,7 +359,8 @@ mod tests {
     fn fuzzy_search_sorts_by_score() {
         assert!(score_name_match("node", "node", None) > score_name_match("node", "nodejs", None));
         assert!(
-            score_name_match("nxt", "next-server", None) > score_name_match("nxt", "nginx", None)
+            score_name_match_interactive("nxt", "next-server", None)
+                > score_name_match_interactive("nxt", "nginx", None)
         );
     }
 
@@ -517,5 +573,76 @@ mod tests {
     #[test]
     fn list_processes_returns_something() {
         assert!(!list_processes().is_empty());
+    }
+
+    fn fixture_proc(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            ppid: 1,
+            name: name.into(),
+            cpu: 0.0,
+            memory_bytes: 0,
+            ports: vec![],
+            command: command.map(str::to_string),
+            cwd: None,
+            run_time_secs: 0,
+            is_zombie: false,
+        }
+    }
+
+    /// Kill-path score: a framework path that only contains the query as a
+    /// subsequence must not match. See issue #171.
+    #[test]
+    fn kill_path_score_ignores_framework_subsequence() {
+        assert_eq!(
+            score_name_match(
+                "vite",
+                "launchd",
+                Some("/System/Library/PrivateFrameworks/AVKit.framework/Versions/A/AVKit")
+            ),
+            0
+        );
+    }
+
+    /// Fixture sized like the #171 report: real `node` hits plus subsequence-only decoys.
+    /// Kill path keeps exact, prefix, and substring name matches, and command substrings.
+    #[test]
+    fn kill_path_node_fixture_match_count_excludes_subsequence() {
+        let noticeboard = "/System/Library/PrivateFrameworks/Noticeboard.framework/Versions/A/XPCServices/Noticeboard.xpc";
+        let skylight =
+            "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer";
+        let procs = vec![
+            fixture_proc(1, "node", Some("node server.js")),
+            fixture_proc(2, "node", Some("node --inspect")),
+            fixture_proc(3, "Node", None),
+            fixture_proc(4, "nodejs", None),
+            fixture_proc(5, "node_exporter", None),
+            fixture_proc(6, "my-node-app", None),
+            fixture_proc(7, "ruby", Some("/Users/dev/app/node_modules/.bin/webpack")),
+            fixture_proc(8, "bash", Some("bash -c 'npm run node-dev'")),
+            fixture_proc(9, "launchd", Some(noticeboard)),
+            fixture_proc(10, "WindowServer", Some(skylight)),
+            fixture_proc(11, "knowledge-agent", None),
+            fixture_proc(12, "python", Some("python manage.py")),
+            fixture_proc(13, "vite", Some("vite")),
+        ];
+        let matched = select_name_matches("node", procs);
+        let mut pids: Vec<u32> = matched.iter().map(|p| p.pid).collect();
+        pids.sort_unstable();
+        assert_eq!(
+            matched.len(),
+            8,
+            "kill path matched {} processes ({pids:?})",
+            matched.len()
+        );
+        assert_eq!(pids, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn interactive_filter_still_scores_framework_subsequence() {
+        let cmd = "/System/Library/PrivateFrameworks/AVKit.framework/Versions/A/AVKit";
+        assert_eq!(score_name_match("vite", "launchd", Some(cmd)), 0);
+        assert!(score_name_match_interactive("vite", "launchd", Some(cmd)) > 0);
+        assert!(score_name_match_interactive("nxt", "next-server", None) > 0);
     }
 }

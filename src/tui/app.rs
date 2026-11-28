@@ -636,8 +636,11 @@ impl App {
                 if self.ports_only && p.ports.is_empty() {
                     return None;
                 }
-                let mut score =
-                    crate::process::list::score_name_match(&q, &p.name, p.command.as_deref());
+                let mut score = crate::process::list::score_name_match_interactive(
+                    &q,
+                    &p.name,
+                    p.command.as_deref(),
+                );
                 if !q.is_empty() {
                     if p.pid.to_string().contains(&q) {
                         score = score.max(800);
@@ -989,6 +992,37 @@ mod tests {
         app.refilter();
         assert!(app.filtered.is_empty());
         assert_eq!(app.table_state.selected(), None);
+    }
+
+    #[test]
+    fn refilter_keeps_subsequence_matches() {
+        let mut app = App::with_processes(vec![
+            proc(1, "next-server", vec![]),
+            proc(2, "nginx", vec![]),
+            ProcessInfo {
+                pid: 3,
+                ppid: 1,
+                name: "launchd".into(),
+                cpu: 0.0,
+                memory_bytes: 0,
+                ports: vec![],
+                command: Some(
+                    "/System/Library/PrivateFrameworks/AVKit.framework/Versions/A/AVKit".into(),
+                ),
+                cwd: None,
+                run_time_secs: 0,
+                is_zombie: false,
+            },
+        ]);
+        app.query = "nxt".into();
+        app.refilter();
+        assert_eq!(app.filtered.len(), 1);
+        assert_eq!(app.processes[app.filtered[0]].pid, 1);
+
+        app.query = "vite".into();
+        app.refilter();
+        let pids: Vec<u32> = app.filtered.iter().map(|&i| app.processes[i].pid).collect();
+        assert_eq!(pids, vec![3]);
     }
 
     #[test]
