@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use crate::commands::confirm::confirm;
 use crate::process::list::{name_match_reason, NameMatchReason};
 use crate::process::ProcessInfo;
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 /// How `high` / `h` is resolved in [`parse_selection`].
@@ -118,13 +119,13 @@ pub fn format_process_header() -> String {
 pub fn format_process_row(n: usize, p: &ProcessInfo) -> String {
     let ports = format_ports(&p.ports);
     let project = crate::project::infer_project(p)
-        .map(|(name, _)| name)
+        .map(|(name, _)| sanitize_cli(&name))
         .unwrap_or_else(|| "-".into());
     format!(
         "{:>3}. {}  {}  {}  {}  {}  {}",
         n,
         style::pid(pad(&p.pid.to_string(), 6)),
-        style::process_name(pad_trunc(&p.name, 12)),
+        style::process_name(pad_trunc(&sanitize_cli(&p.name), 12)),
         style::port(pad_trunc(&ports, 12)),
         style::dim(pad_trunc(&project, 14)),
         style::cpu(p.cpu),

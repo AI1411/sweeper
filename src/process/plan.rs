@@ -1,6 +1,7 @@
 use crate::process::guard::{guard_kill, KillGuard, SkipReason};
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,28 +52,39 @@ fn plan_kills_with_guard(
 }
 
 pub fn print_dry_run(planned: &[PlannedKill], tree: bool) {
+    print!("{}", format_dry_run(planned, tree));
+}
+
+fn format_dry_run(planned: &[PlannedKill], tree: bool) -> String {
+    use std::fmt::Write;
     let actionable = planned.iter().filter(|p| !p.protected).count();
     let tree_hint = if tree { " (+ descendants)" } else { "" };
-    println!(
+    let mut out = String::new();
+    writeln!(
+        out,
         "{} would terminate {} process(es){}",
         style::header("Dry run"),
         style::process_name(actionable),
         style::dim(tree_hint)
-    );
+    )
+    .unwrap();
     for p in planned {
+        let name = sanitize_cli(&p.name);
         if p.protected {
             let why = p
                 .skip_reason
                 .map(|reason| format!(" ({reason})"))
                 .unwrap_or_default();
-            println!(
+            writeln!(
+                out,
                 "  {} {} {} {} {}",
                 style::dim("skip"),
-                style::process_name(&p.name),
+                style::process_name(&name),
                 style::dim("pid"),
                 style::pid(p.pid),
                 style::dim(format!("(protected){why}"))
-            );
+            )
+            .unwrap();
             continue;
         }
         let ports = if p.ports.is_empty() {
@@ -86,15 +98,18 @@ pub fn print_dry_run(planned: &[PlannedKill], tree: bool) {
                 .join(",");
             format!(" ports {list}")
         };
-        println!(
+        writeln!(
+            out,
             "  {} {} {} {}",
-            style::process_name(&p.name),
+            style::process_name(&name),
             style::dim("pid"),
             style::pid(p.pid),
             ports
-        );
+        )
+        .unwrap();
     }
-    println!("{}", style::dim("No signals sent."));
+    writeln!(out, "{}", style::dim("No signals sent.")).unwrap();
+    out
 }
 
 #[cfg(test)]
@@ -222,5 +237,33 @@ mod tests {
         let me = std::process::id();
         let planned = plan_kills(&[proc(me, "node")], &[me], false, false);
         assert_eq!(planned[0].skip_reason, Some(SkipReason::CurrentProcess));
+    }
+
+    #[test]
+    fn dry_run_replaces_clear_screen_in_process_names() {
+        std::env::set_var("NO_COLOR", "1");
+        let planned = [
+            PlannedKill {
+                pid: 9,
+                name: "\u{1b}[2J".into(),
+                ports: vec![3000],
+                memory_bytes: 1,
+                protected: false,
+                skip_reason: None,
+            },
+            PlannedKill {
+                pid: 10,
+                name: "skip\u{1b}[2J".into(),
+                ports: vec![],
+                memory_bytes: 1,
+                protected: true,
+                skip_reason: Some(SkipReason::ProtectedName),
+            },
+        ];
+        let text = format_dry_run(&planned, false);
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.contains("?[2J"));
+        assert!(text.contains("skip?[2J"));
+        assert!(text.contains("ports :3000"));
     }
 }

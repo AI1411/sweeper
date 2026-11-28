@@ -2,6 +2,7 @@ use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
 use crate::process::ProcessInfo;
 use crate::report::KillResult;
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 use super::confirm::confirm;
@@ -76,13 +77,20 @@ pub fn record_and_print(process: &ProcessInfo, kill: &TargetKill) -> KillResult 
         Some(process),
     ));
     println!(
-        "{} {} {}: {}",
-        style::process_name(&process.name),
-        style::dim("pid"),
-        style::pid(process.pid),
-        style::kill_outcome(kill.outcome)
+        "{}",
+        format_kill_line(&process.name, process.pid, kill.outcome)
     );
     KillResult::new(process.memory_bytes, process.ports.clone(), kill.outcome)
+}
+
+fn format_kill_line(name: &str, pid: u32, outcome: KillOutcome) -> String {
+    format!(
+        "{} {} {}: {}",
+        style::process_name(sanitize_cli(name)),
+        style::dim("pid"),
+        style::pid(pid),
+        style::kill_outcome(outcome)
+    )
 }
 
 #[cfg(test)]
@@ -211,5 +219,14 @@ mod tests {
         assert!(kills
             .iter()
             .all(|kill| { kill.use_force && kill.outcome == KillOutcome::ForceKilled }));
+    }
+
+    #[test]
+    fn kill_line_replaces_clear_screen_in_the_process_name() {
+        std::env::set_var("NO_COLOR", "1");
+        let line = format_kill_line("\u{1b}[2J", 42, KillOutcome::Terminated);
+        assert!(!line.contains('\u{1b}'));
+        assert!(line.contains("?[2J"));
+        assert!(line.contains("42"));
     }
 }

@@ -4,6 +4,7 @@ use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
 use crate::report;
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 use super::confirm::confirm;
@@ -72,15 +73,12 @@ pub fn run_top(
         return Ok(());
     }
 
-    if !confirm(&format!(
-        "Kill {}{}?",
-        p.name,
-        if tree && targets.len() > 1 {
-            format!(" tree ({} processes)", targets.len())
-        } else {
-            format!(" (pid {})", p.pid)
-        }
-    ))? {
+    let detail = if tree && targets.len() > 1 {
+        format!(" tree ({} processes)", targets.len())
+    } else {
+        format!(" (pid {})", p.pid)
+    };
+    if !confirm(&kill_confirm_prompt(&p.name, &detail))? {
         println!("{}", style::warn("Cancelled."));
         return Ok(());
     }
@@ -160,6 +158,10 @@ fn print_leader(rank: usize, p: &ProcessInfo, memory_list: bool) {
     println!("{}", format_leader(rank, p, memory_list));
 }
 
+fn kill_confirm_prompt(name: &str, detail: &str) -> String {
+    format!("Kill {}{}?", sanitize_cli(name), detail)
+}
+
 fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
     let label = if memory_list {
         format!("m{rank}.")
@@ -170,7 +172,7 @@ fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
         format!(
             "{} {}  pid {}  {}",
             style::dim(label),
-            style::process_name(&p.name),
+            style::process_name(sanitize_cli(&p.name)),
             style::pid(p.pid),
             style::mem(format!("{:.0} MB", p.memory_mb()))
         )
@@ -178,7 +180,7 @@ fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
         format!(
             "{} {}  pid {}  {}  {}",
             style::dim(label),
-            style::process_name(&p.name),
+            style::process_name(sanitize_cli(&p.name)),
             style::pid(p.pid),
             style::cpu(p.cpu),
             style::mem(format!("{:.0} MB", p.memory_mb()))
@@ -293,5 +295,19 @@ mod tests {
         let mem = top_by_memory(&procs, 10);
         assert!(resolve_selection("q", &cpu, &mem, &procs).is_none());
         assert!(resolve_selection("m99", &cpu, &mem, &procs).is_none());
+    }
+
+    #[test]
+    fn leader_and_kill_prompt_replace_clear_screen() {
+        std::env::set_var("NO_COLOR", "1");
+        let mut leader = proc(4, 1.0, 1024);
+        leader.name = "\u{1b}[2J".into();
+        let cpu = format_leader(1, &leader, false);
+        let memory = format_leader(1, &leader, true);
+        let prompt = kill_confirm_prompt(&leader.name, " (pid 4)");
+        for text in [&cpu, &memory, &prompt] {
+            assert!(!text.contains('\u{1b}'), "{text:?}");
+            assert!(text.contains("?[2J"), "{text:?}");
+        }
     }
 }

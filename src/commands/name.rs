@@ -3,6 +3,7 @@ use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
 use crate::report;
+use crate::sanitize::sanitize_cli;
 use crate::style;
 
 use super::kill_flow::{confirm_force, kill_outcomes, record_and_print, ForcePrompt};
@@ -20,7 +21,7 @@ pub fn run_name(
     if matches.is_empty() {
         println!(
             "{}",
-            style::warn(format!("No processes matching '{query}'"))
+            style::warn(format!("No processes matching '{}'", sanitize_cli(query)))
         );
         return Ok(());
     }
