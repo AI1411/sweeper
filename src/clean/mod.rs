@@ -127,10 +127,112 @@ const CMD_PATTERNS: &[CmdPattern] = &[
     },
 ];
 
+/// Machine-readable reason a process was proposed for `sw clean`.
+///
+/// [`Display`](std::fmt::Display) is the stable tag (`stack:vite`, `orphan-ppid`,
+/// `stale-server`). Human-readable text is [`format_reasons_display`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason {
+    /// `stack:<name>` from a dev-server command, or the label added for a cwd hit.
+    Stack(String),
+    /// `name:<hint>` from the process name.
+    Name(String),
+    /// Working directory is inside `node_modules` (`cwd:node_modules`).
+    CwdNodeModules,
+    /// Exited process waiting to be reaped (`zombie`).
+    Zombie,
+    /// Parent pid is init or launchd (`orphan-ppid`).
+    OrphanPpid,
+    /// An ancestor is missing from the snapshot (`orphan-parent`).
+    OrphanParent,
+    /// An ancestor is a zombie (`orphan-parent-defunct`).
+    OrphanParentDefunct,
+    /// Listener older than [`STALE_SERVER_SECS`] (`stale-server`).
+    StaleServer,
+    /// Quiet listener (`idle-listener`).
+    IdleListener,
+    /// Process is listening (`listening`).
+    Listening,
+    /// Bound to a common dev port (`dev-port`).
+    DevPort,
+}
+
+impl Reason {
+    /// Stack name without the `stack:` prefix.
+    pub fn stack_name(&self) -> Option<&str> {
+        match self {
+            Reason::Stack(name) => Some(name.as_str()),
+            Reason::Name(_)
+            | Reason::CwdNodeModules
+            | Reason::Zombie
+            | Reason::OrphanPpid
+            | Reason::OrphanParent
+            | Reason::OrphanParentDefunct
+            | Reason::StaleServer
+            | Reason::IdleListener
+            | Reason::Listening
+            | Reason::DevPort => None,
+        }
+    }
+
+    fn is_stack_or_name(&self) -> bool {
+        match self {
+            Reason::Stack(_) | Reason::Name(_) => true,
+            Reason::CwdNodeModules
+            | Reason::Zombie
+            | Reason::OrphanPpid
+            | Reason::OrphanParent
+            | Reason::OrphanParentDefunct
+            | Reason::StaleServer
+            | Reason::IdleListener
+            | Reason::Listening
+            | Reason::DevPort => false,
+        }
+    }
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Reason::Stack(name) => write!(f, "stack:{name}"),
+            Reason::Name(hint) => write!(f, "name:{hint}"),
+            Reason::CwdNodeModules => f.write_str("cwd:node_modules"),
+            Reason::Zombie => f.write_str("zombie"),
+            Reason::OrphanPpid => f.write_str("orphan-ppid"),
+            Reason::OrphanParent => f.write_str("orphan-parent"),
+            Reason::OrphanParentDefunct => f.write_str("orphan-parent-defunct"),
+            Reason::StaleServer => f.write_str("stale-server"),
+            Reason::IdleListener => f.write_str("idle-listener"),
+            Reason::Listening => f.write_str("listening"),
+            Reason::DevPort => f.write_str("dev-port"),
+        }
+    }
+}
+
+impl PartialEq<str> for Reason {
+    fn eq(&self, other: &str) -> bool {
+        match self {
+            Reason::Stack(name) => other
+                .strip_prefix("stack:")
+                .is_some_and(|rest| rest == name),
+            Reason::Name(hint) => other.strip_prefix("name:").is_some_and(|rest| rest == hint),
+            Reason::CwdNodeModules => other == "cwd:node_modules",
+            Reason::Zombie => other == "zombie",
+            Reason::OrphanPpid => other == "orphan-ppid",
+            Reason::OrphanParent => other == "orphan-parent",
+            Reason::OrphanParentDefunct => other == "orphan-parent-defunct",
+            Reason::StaleServer => other == "stale-server",
+            Reason::IdleListener => other == "idle-listener",
+            Reason::Listening => other == "listening",
+            Reason::DevPort => other == "dev-port",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CleanCandidate {
     pub process: ProcessInfo,
-    pub reasons: Vec<String>,
+    pub reasons: Vec<Reason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -201,7 +303,7 @@ pub fn propose_leftovers_for(
         .filter_map(|p| {
             let (stack, stack_reason) = detect_dev_stack(p)?;
             let parent = by_pid.get(&p.ppid).copied();
-            let reasons = collect_reasons(p, parent, &stack_reason, &ctx);
+            let reasons = collect_reasons(p, parent, stack_reason, &ctx);
             if reasons.is_empty() {
                 return None;
             }
@@ -209,11 +311,8 @@ pub fn propose_leftovers_for(
                 return None;
             }
             let mut tagged = reasons;
-            if !tagged
-                .iter()
-                .any(|r| r.starts_with("stack:") || r.starts_with("name:"))
-            {
-                tagged.insert(0, format!("stack:{stack}"));
+            if !tagged.iter().any(Reason::is_stack_or_name) {
+                tagged.insert(0, Reason::Stack(stack));
             }
             Some(CleanCandidate {
                 process: p.clone(),
@@ -315,22 +414,36 @@ pub fn summarize(candidates: &[CleanCandidate]) -> CleanSummary {
     let mut summary = CleanSummary::default();
     for c in candidates {
         summary.estimated_bytes += c.process.memory_bytes;
-        if c.reasons.iter().any(|r| r == "stale-server") {
+        let mut saw_stale = false;
+        let mut saw_orphan = false;
+        let mut saw_zombie = false;
+        let mut saw_idle = false;
+        let mut saw_listening = false;
+        for reason in &c.reasons {
+            match reason {
+                Reason::StaleServer => saw_stale = true,
+                Reason::OrphanPpid | Reason::OrphanParent | Reason::OrphanParentDefunct => {
+                    saw_orphan = true;
+                }
+                Reason::Zombie => saw_zombie = true,
+                Reason::IdleListener => saw_idle = true,
+                Reason::Listening => saw_listening = true,
+                Reason::Stack(_) | Reason::Name(_) | Reason::CwdNodeModules | Reason::DevPort => {}
+            }
+        }
+        if saw_stale {
             summary.stale_servers += 1;
         }
-        if c.reasons
-            .iter()
-            .any(|r| r == "orphan-ppid" || r == "orphan-parent" || r == "orphan-parent-defunct")
-        {
+        if saw_orphan {
             summary.orphans += 1;
         }
-        if c.reasons.iter().any(|r| r == "zombie") {
+        if saw_zombie {
             summary.zombies += 1;
         }
-        if c.reasons.iter().any(|r| r == "idle-listener") {
+        if saw_idle {
             summary.idle_listeners += 1;
         }
-        if c.reasons.iter().any(|r| r == "listening") {
+        if saw_listening {
             summary.listening += 1;
         }
     }
@@ -340,16 +453,15 @@ pub fn summarize(candidates: &[CleanCandidate]) -> CleanSummary {
 pub fn score_candidate(c: &CleanCandidate) -> u32 {
     let mut score = 0;
     for reason in &c.reasons {
-        score += match reason.as_str() {
-            "orphan-parent" => 80,
-            "orphan-parent-defunct" => 80,
+        score += match reason {
+            Reason::OrphanParent | Reason::OrphanParentDefunct => 80,
             // Under the medium cutoff (30) so this tag alone stays low confidence.
-            "orphan-ppid" => 20,
-            "stale-server" => 60,
-            "idle-listener" => 50,
-            "listening" => 20,
-            "dev-port" => 15,
-            _ => 0,
+            Reason::OrphanPpid => 20,
+            Reason::StaleServer => 60,
+            Reason::IdleListener => 50,
+            Reason::Listening => 20,
+            Reason::DevPort => 15,
+            Reason::Stack(_) | Reason::Name(_) | Reason::CwdNodeModules | Reason::Zombie => 0,
         };
     }
     score
@@ -357,23 +469,20 @@ pub fn score_candidate(c: &CleanCandidate) -> u32 {
 
 /// Confidence hint for CLI display derived from `score_candidate`.
 pub fn confidence_level(c: &CleanCandidate) -> &'static str {
-    let score = score_candidate(c);
-    if score >= 60 {
-        "high"
-    } else if score >= 30 {
-        "medium"
-    } else {
-        "low"
+    match score_candidate(c) {
+        60.. => "high",
+        30..60 => "medium",
+        0..30 => "low",
     }
 }
 
-fn detect_dev_stack(p: &ProcessInfo) -> Option<(String, String)> {
+fn detect_dev_stack(p: &ProcessInfo) -> Option<(String, Reason)> {
     if let Some(cmd) = p.command.as_deref() {
         let cmd_l = cmd.to_lowercase();
         for pat in CMD_PATTERNS {
             for needle in pat.patterns {
                 if cmd_l.contains(needle) {
-                    return Some((pat.stack.to_string(), format!("stack:{}", pat.stack)));
+                    return Some((pat.stack.to_string(), Reason::Stack(pat.stack.to_string())));
                 }
             }
         }
@@ -382,14 +491,14 @@ fn detect_dev_stack(p: &ProcessInfo) -> Option<(String, String)> {
     if let Some(cwd) = p.cwd.as_deref() {
         let cwd_l = cwd.to_lowercase();
         if cwd_l.contains("node_modules") {
-            return Some(("node".into(), "cwd:node_modules".into()));
+            return Some(("node".into(), Reason::CwdNodeModules));
         }
     }
 
     let name = p.name.to_lowercase();
     for hint in NAME_HINTS {
         if name.contains(hint) {
-            return Some((hint.to_string(), format!("name:{hint}")));
+            return Some((hint.to_string(), Reason::Name(hint.to_string())));
         }
     }
     None
@@ -500,7 +609,7 @@ fn detect_orphan_chain(
     by_pid: &HashMap<u32, &ProcessInfo>,
     pid_set: &HashSet<u32>,
     init: InitProcess,
-) -> Option<&'static str> {
+) -> Option<Reason> {
     let mut current_ppid = p.ppid;
     let mut seen = HashSet::new();
     while current_ppid != 0 && seen.insert(current_ppid) {
@@ -510,11 +619,11 @@ fn detect_orphan_chain(
             return None;
         }
         if !pid_set.contains(&current_ppid) {
-            return Some("orphan-parent");
+            return Some(Reason::OrphanParent);
         }
         let parent = by_pid.get(&current_ppid)?;
         if parent.is_zombie {
-            return Some("orphan-parent-defunct");
+            return Some(Reason::OrphanParentDefunct);
         }
         current_ppid = parent.ppid;
     }
@@ -533,10 +642,10 @@ struct ReasonCtx<'a> {
 fn collect_reasons(
     p: &ProcessInfo,
     parent: Option<&ProcessInfo>,
-    stack_reason: &str,
+    stack_reason: Reason,
     ctx: &ReasonCtx<'_>,
-) -> Vec<String> {
-    let mut reasons = vec![stack_reason.to_string()];
+) -> Vec<Reason> {
+    let mut reasons = vec![stack_reason];
     let listening = ctx.listen_pids.contains(&p.pid);
     let active_session = is_likely_active_session(p, parent, ctx.by_pid, listening);
     let orphan_ppid = ppid_is_orphan(p, active_session, ctx.init, ctx.has_tty);
@@ -558,22 +667,22 @@ fn collect_reasons(
         .any(|port| is_dev_port(*port));
 
     if orphan_ppid {
-        reasons.push("orphan-ppid".into());
+        reasons.push(Reason::OrphanPpid);
     }
     if let Some(tag) = chain_orphan {
-        reasons.push(tag.into());
+        reasons.push(tag);
     }
     if stale {
-        reasons.push("stale-server".into());
+        reasons.push(Reason::StaleServer);
     }
     if idle_listener {
-        reasons.push("idle-listener".into());
+        reasons.push(Reason::IdleListener);
     }
     if listening {
-        reasons.push("listening".into());
+        reasons.push(Reason::Listening);
     }
     if dev_port {
-        reasons.push("dev-port".into());
+        reasons.push(Reason::DevPort);
     }
     reasons
 }
@@ -626,16 +735,23 @@ fn path_in_app_bundle(path: &str) -> bool {
 }
 
 /// `.app` executables are leftovers only with a signal other than `orphan-ppid`.
-fn app_bundle_without_stronger_signal(p: &ProcessInfo, reasons: &[String]) -> bool {
+fn app_bundle_without_stronger_signal(p: &ProcessInfo, reasons: &[Reason]) -> bool {
     executable_in_app_bundle(p) && !has_stronger_leftover_signal(reasons)
 }
 
-fn has_stronger_leftover_signal(reasons: &[String]) -> bool {
-    reasons.iter().any(|r| {
-        matches!(
-            r.as_str(),
-            "orphan-parent" | "orphan-parent-defunct" | "stale-server" | "idle-listener"
-        )
+fn has_stronger_leftover_signal(reasons: &[Reason]) -> bool {
+    reasons.iter().any(|reason| match reason {
+        Reason::OrphanParent
+        | Reason::OrphanParentDefunct
+        | Reason::StaleServer
+        | Reason::IdleListener => true,
+        Reason::Stack(_)
+        | Reason::Name(_)
+        | Reason::CwdNodeModules
+        | Reason::Zombie
+        | Reason::OrphanPpid
+        | Reason::Listening
+        | Reason::DevPort => false,
     })
 }
 
@@ -684,22 +800,20 @@ fn command_matches_dev_server(p: &ProcessInfo) -> bool {
         .any(|pat| pat.patterns.iter().any(|needle| cmd_l.contains(needle)))
 }
 
-fn is_candidate(reasons: &[String]) -> bool {
-    if reasons.iter().any(|r| {
-        matches!(
-            r.as_str(),
-            "orphan-ppid" | "orphan-parent" | "orphan-parent-defunct"
-        )
-    }) {
-        return true;
-    }
-    if reasons
-        .iter()
-        .any(|r| r == "stale-server" || r == "idle-listener")
-    {
-        return true;
-    }
-    false
+fn is_candidate(reasons: &[Reason]) -> bool {
+    reasons.iter().any(|reason| match reason {
+        Reason::OrphanPpid
+        | Reason::OrphanParent
+        | Reason::OrphanParentDefunct
+        | Reason::StaleServer
+        | Reason::IdleListener => true,
+        Reason::Stack(_)
+        | Reason::Name(_)
+        | Reason::CwdNodeModules
+        | Reason::Zombie
+        | Reason::Listening
+        | Reason::DevPort => false,
+    })
 }
 
 fn is_dev_port(port: u16) -> bool {
@@ -772,24 +886,29 @@ pub fn format_age(secs: u64) -> String {
     }
 }
 
-fn format_reason_tag(tag: &str, p: &ProcessInfo) -> String {
+fn format_reason_tag(tag: &Reason, p: &ProcessInfo) -> String {
     match tag {
-        "stale-server" => {
+        Reason::StaleServer => {
             let age = format_age(p.run_time_secs);
             match p.ports.first() {
                 Some(port) => format!("stale-server ({age} on :{port})"),
                 None => format!("stale-server ({age})"),
             }
         }
-        "idle-listener" => format!(
+        Reason::IdleListener => format!(
             "idle-listener ({}m, CPU {:.1}%)",
             p.run_time_secs / 60,
             p.cpu
         ),
-        "orphan-parent" => format!("orphan-parent (ppid {} missing)", p.ppid),
-        "orphan-parent-defunct" => format!("orphan-parent (ppid {} defunct)", p.ppid),
-        "orphan-ppid" => "orphan-ppid (launchd)".into(),
-        other => other.to_string(),
+        Reason::OrphanParent => format!("orphan-parent (ppid {} missing)", p.ppid),
+        Reason::OrphanParentDefunct => format!("orphan-parent (ppid {} defunct)", p.ppid),
+        Reason::OrphanPpid => "orphan-ppid (launchd)".into(),
+        Reason::Stack(_)
+        | Reason::Name(_)
+        | Reason::CwdNodeModules
+        | Reason::Zombie
+        | Reason::Listening
+        | Reason::DevPort => tag.to_string(),
     }
 }
 
@@ -914,7 +1033,7 @@ mod tests {
     fn formats_stale_server_reason_with_port() {
         let c = CleanCandidate {
             process: proc_with(1, 50, "node", 0.0, STALE_SERVER_SECS, vec![3000], None),
-            reasons: vec!["stale-server".into()],
+            reasons: vec![Reason::StaleServer],
         };
         let out = format_reasons_display(&c);
         assert_eq!(
@@ -927,7 +1046,7 @@ mod tests {
     fn formats_idle_listener_reason() {
         let c = CleanCandidate {
             process: proc_with(1, 50, "node", 0.1, IDLE_LISTENER_SECS, vec![3000], None),
-            reasons: vec!["idle-listener".into()],
+            reasons: vec![Reason::IdleListener],
         };
         let out = format_reasons_display(&c);
         assert_eq!(
@@ -956,12 +1075,12 @@ mod tests {
     fn confidence_high_for_stale_and_orphans() {
         let stale = CleanCandidate {
             process: proc_with(1, 50, "node", 0.0, STALE_SERVER_SECS, vec![3000], None),
-            reasons: vec!["stale-server".into()],
+            reasons: vec![Reason::StaleServer],
         };
         assert_eq!(confidence_level(&stale), "high");
         let orphan = CleanCandidate {
             process: proc_with(1, 9999, "node", 0.0, 60, vec![3000], None),
-            reasons: vec!["orphan-parent".into()],
+            reasons: vec![Reason::OrphanParent],
         };
         assert_eq!(confidence_level(&orphan), "high");
     }
@@ -970,7 +1089,7 @@ mod tests {
     fn orphan_ppid_alone_is_at_most_low_confidence() {
         let c = CleanCandidate {
             process: proc_with(1, 1, "chrome", 0.0, 3600, vec![], None),
-            reasons: vec!["name:chrome".into(), "orphan-ppid".into()],
+            reasons: vec![Reason::Name("chrome".into()), Reason::OrphanPpid],
         };
         assert_eq!(score_candidate(&c), 20);
         assert_eq!(confidence_level(&c), "low");
@@ -980,7 +1099,7 @@ mod tests {
     fn orphan_ppid_with_stale_server_stays_high() {
         let c = CleanCandidate {
             process: proc_with(1, 1, "node", 0.0, STALE_SERVER_SECS, vec![3000], None),
-            reasons: vec!["orphan-ppid".into(), "stale-server".into()],
+            reasons: vec![Reason::OrphanPpid, Reason::StaleServer],
         };
         assert_eq!(confidence_level(&c), "high");
     }
@@ -989,7 +1108,7 @@ mod tests {
     fn confidence_medium_for_idle_listener() {
         let c = CleanCandidate {
             process: proc_with(1, 50, "node", 0.1, IDLE_LISTENER_SECS, vec![3000], None),
-            reasons: vec!["idle-listener".into()],
+            reasons: vec![Reason::IdleListener],
         };
         assert_eq!(confidence_level(&c), "medium");
     }
@@ -1033,11 +1152,11 @@ mod tests {
     fn candidates_sorted_by_confidence_then_score() {
         let stale = CleanCandidate {
             process: proc_with(1, 50, "node", 0.0, STALE_SERVER_SECS, vec![3000], None),
-            reasons: vec!["stale-server".into()],
+            reasons: vec![Reason::StaleServer],
         };
         let idle = CleanCandidate {
             process: proc_with(2, 50, "bun", 0.1, IDLE_LISTENER_SECS, vec![8787], None),
-            reasons: vec!["idle-listener".into()],
+            reasons: vec![Reason::IdleListener],
         };
         assert_eq!(confidence_level(&stale), "high");
         assert_eq!(confidence_level(&idle), "medium");
