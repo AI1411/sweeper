@@ -1,6 +1,6 @@
 use crate::clean::{
     apply_excludes, confidence_level, format_age, format_command_snippet, format_reasons_display,
-    propose_leftovers, summarize, CleanSummary,
+    propose_leftovers, summarize, zombie_notices, CleanSummary, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
@@ -8,7 +8,7 @@ use crate::disk::collect_docker_disk_report;
 use crate::history::{append_entry, entry_for_process, KillSignal};
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
-    ReclaimEstimateJson, ReclaimResultJson,
+    CleanZombieJson, ReclaimEstimateJson, ReclaimResultJson,
 };
 use crate::memory::{
     collect_memory_report, estimate_reclaim, execute_reclaim, format_bytes, format_estimate,
@@ -33,13 +33,16 @@ pub fn run_clean(
     let mut proposals = propose_leftovers(&procs, &ports);
     let excludes = crate::config::effective_clean_excludes(exclude);
     proposals = apply_excludes(proposals, &excludes);
+    let notices = zombie_notices(&procs);
 
-    let summary = summarize(&proposals);
+    let mut summary = summarize(&proposals);
+    summary.zombies = notices.len();
     let (reclaim_estimate, disk_reclaimable) = orbstack_context();
 
     if json {
         let payload = build_clean_json(
             &proposals,
+            &notices,
             &summary,
             &reclaim_estimate,
             disk_reclaimable,
@@ -57,6 +60,7 @@ pub fn run_clean(
     for (i, c) in proposals.iter().enumerate() {
         print!("{}", format_numbered_candidate_block(i + 1, c));
     }
+    print!("{}", format_zombie_notices(&notices));
     if proposals.is_empty() {
         return Ok(());
     }
@@ -167,6 +171,7 @@ fn try_post_clean_reclaim(
 
 fn build_clean_json(
     proposals: &[crate::clean::CleanCandidate],
+    notices: &[ZombieNotice],
     summary: &CleanSummary,
     reclaim_estimate: &Option<ReclaimEstimate>,
     disk_reclaimable: Option<u64>,
@@ -182,6 +187,16 @@ fn build_clean_json(
                 memory_bytes: c.process.memory_bytes,
                 reasons: format_reasons_display(c),
                 confidence: confidence_level(c).into(),
+            })
+            .collect(),
+        zombie_notices: notices
+            .iter()
+            .map(|z| CleanZombieJson {
+                pid: z.pid,
+                name: z.name.clone(),
+                parent_pid: z.parent_pid,
+                parent_name: z.parent_name.clone(),
+                suggested_action: z.suggested_action.clone(),
             })
             .collect(),
         summary: CleanSummaryJson {
@@ -277,6 +292,16 @@ pub fn format_summary_lines(
     let mut out = String::new();
     if total == 0 {
         writeln!(out, "{} No leftover candidates right now.", style::dim("·")).unwrap();
+        if summary.zombies > 0 {
+            writeln!(
+                out,
+                "{} {} zombie process{} (not kill targets)",
+                style::dim("·"),
+                summary.zombies,
+                if summary.zombies == 1 { "" } else { "es" }
+            )
+            .unwrap();
+        }
         if let Some(est) = reclaim_estimate {
             if est.reclaimable_bytes > 0 {
                 writeln!(
@@ -321,7 +346,7 @@ pub fn format_summary_lines(
     if summary.zombies > 0 {
         writeln!(
             out,
-            "{} {} zombie process{}",
+            "{} {} zombie process{} (not kill targets)",
             style::success("✓"),
             summary.zombies,
             if summary.zombies == 1 { "" } else { "es" }
@@ -409,6 +434,26 @@ fn select_clean_candidates(
         ParseHigh::Indices(&high)
     };
     Ok(confirm_or_pick(total, &label, high)?)
+}
+
+pub fn format_zombie_notices(notices: &[ZombieNotice]) -> String {
+    use std::fmt::Write;
+    if notices.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    writeln!(
+        out,
+        "{}",
+        style::header("Zombies (already exited; not kill targets):")
+    )
+    .unwrap();
+    for z in notices {
+        writeln!(out, "  {}", z.listing_line()).unwrap();
+        writeln!(out, "    {} {}", style::dim("action:"), z.suggested_action).unwrap();
+    }
+    writeln!(out).unwrap();
+    out
 }
 
 pub fn format_candidate_block(c: &crate::clean::CleanCandidate) -> String {
@@ -527,5 +572,35 @@ mod tests {
     #[test]
     fn parse_clean_selection_empty_cancels() {
         assert_eq!(parse_clean_selection("", 2), Some(vec![]));
+    }
+
+    #[test]
+    fn zombie_notice_names_parent_and_is_not_a_numbered_target() {
+        let notice = ZombieNotice {
+            pid: 900,
+            name: "node".into(),
+            parent_pid: 42,
+            parent_name: "vite".into(),
+            suggested_action: "This zombie ignores signals. Parent vite (pid 42) must reap it"
+                .into(),
+        };
+        let text = format_zombie_notices(&[notice]);
+        assert!(text.contains("not kill targets"));
+        assert!(text.contains("node pid 900 parent vite (pid 42)"));
+        assert!(text.contains("Parent vite (pid 42)"));
+        assert!(text
+            .lines()
+            .all(|line| !line.trim_start().starts_with("1.")));
+    }
+
+    #[test]
+    fn empty_candidate_summary_still_mentions_zombies() {
+        let summary = CleanSummary {
+            zombies: 1,
+            ..CleanSummary::default()
+        };
+        let text = format_summary_lines(&summary, 0, None);
+        assert!(text.contains("No leftover candidates"));
+        assert!(text.contains("1 zombie process (not kill targets)"));
     }
 }

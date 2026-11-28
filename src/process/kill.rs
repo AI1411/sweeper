@@ -114,7 +114,43 @@ fn pid_alive(pid: u32) -> bool {
     if raw <= 0 {
         return false;
     }
-    kill(Pid::from_raw(raw), None).is_ok()
+    if kill(Pid::from_raw(raw), None).is_err() {
+        return false;
+    }
+    // A zombie has already exited. `kill(pid, 0)` still succeeds and later
+    // signals are ignored, so the check after a signal treats it as terminated.
+    !process_is_zombie(pid)
+}
+
+fn process_is_zombie(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux_proc_is_zombie(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        sysinfo_is_zombie(pid)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_proc_is_zombie(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // `comm` is wrapped in parentheses and may itself contain ')'.
+    stat.rfind(')')
+        .is_some_and(|end| stat[end + 1..].trim_start().starts_with('Z'))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sysinfo_is_zombie(pid: u32) -> bool {
+    let mut system = System::new();
+    let spid = sysinfo::Pid::from_u32(pid);
+    system.refresh_processes(ProcessesToUpdate::Some(&[spid]), true);
+    system
+        .process(spid)
+        .is_some_and(|proc_| matches!(proc_.status(), sysinfo::ProcessStatus::Zombie))
 }
 
 fn signal_pid(pid: u32) -> std::result::Result<Pid, SkipReason> {
@@ -890,5 +926,95 @@ mod tests {
             *calls.lock().unwrap_or_else(|err| err.into_inner()),
             vec![(42_901, Signal::SIGTERM)]
         );
+    }
+
+    /// A zombie stays visible to `kill(pid, 0)` and ignores SIGTERM. After the
+    /// signal, `pid_alive` must report it as gone so the kill path does not
+    /// return `StillAlive`.
+    #[test]
+    fn pid_alive_treats_zombie_as_terminated_after_signal() {
+        use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
+        use nix::unistd::{fork, ForkResult};
+        use std::process::Command;
+
+        unsafe extern "C" {
+            fn _exit(status: i32) -> !;
+        }
+
+        struct Reap(Pid);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                for _ in 0..50 {
+                    match waitpid(self.0, Some(WaitPidFlag::WNOHANG)) {
+                        Ok(WaitStatus::StillAlive) => thread::sleep(Duration::from_millis(10)),
+                        _ => return,
+                    }
+                }
+                let _ = kill(self.0, Signal::SIGKILL);
+                let _ = waitpid(self.0, None);
+            }
+        }
+
+        // SAFETY: the child calls `_exit` immediately and does not touch locks,
+        // Rust destructors, or other threads' state. `_exit` is async-signal-safe.
+        let forked = unsafe { fork() }.expect("fork");
+        let ForkResult::Parent { child } = forked else {
+            unsafe { _exit(0) };
+        };
+        let _reap = Reap(child);
+        let pid = u32::try_from(child.as_raw()).expect("pid fits u32");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && !observed_zombie(pid) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            observed_zombie(pid),
+            "exited child must be a zombie before it is reaped"
+        );
+        assert!(
+            kill(child, None).is_ok(),
+            "kill(pid, 0) succeeds for a zombie"
+        );
+        kill(child, Signal::SIGTERM).expect("SIGTERM is delivered and ignored");
+        assert!(
+            !pid_alive(pid),
+            "a zombie is terminated after a signal, not StillAlive"
+        );
+
+        let mut live = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let live_pid = live.id();
+        assert!(
+            pid_alive(live_pid),
+            "a live process stays alive to pid_alive"
+        );
+        let _ = live.kill();
+        let _ = live.wait();
+    }
+
+    fn observed_zombie(pid: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                return false;
+            };
+            stat.rfind(')')
+                .is_some_and(|end| stat[end + 1..].trim_start().starts_with('Z'))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let Ok(output) = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+            else {
+                return false;
+            };
+            String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .starts_with('Z')
+        }
     }
 }
