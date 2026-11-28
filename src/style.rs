@@ -74,8 +74,10 @@ pub fn confidence_badge(level: &str) -> String {
 pub fn kill_outcome(outcome: KillOutcome) -> String {
     let text = outcome.to_string();
     match outcome {
-        KillOutcome::Terminated | KillOutcome::ForceKilled => success(text),
-        KillOutcome::StillAlive => error(text),
+        KillOutcome::Terminated | KillOutcome::ForceKilled | KillOutcome::AlreadyExited => {
+            success(text)
+        }
+        KillOutcome::StillAlive | KillOutcome::PermissionDenied => error(text),
         KillOutcome::SkippedProtected(_) | KillOutcome::AlreadyGone => warn(text),
     }
 }
