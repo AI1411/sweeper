@@ -74,7 +74,7 @@ pub fn run_clean(
     let to_kill = select_clean_candidates(&proposals, assume_yes)?;
     if to_kill.is_empty() {
         println!("{}", style::warn("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
     let planned: Vec<PlannedKill> = to_kill
         .iter()
@@ -86,7 +86,7 @@ pub fn run_clean(
     if reclaim_result.is_some() || outcomes.iter().any(|o| o.is_success()) {
         print_recovered_summary(&outcomes, reclaim_result.as_ref(), disk_reclaimable);
     }
-    Ok(())
+    crate::exit_code::finish_results(&outcomes)
 }
 
 fn orbstack_context() -> (Option<ReclaimEstimate>, Option<u64>) {

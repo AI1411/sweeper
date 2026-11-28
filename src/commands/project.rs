@@ -99,7 +99,7 @@ fn kill_named(
             "{}",
             style::warn(format!("No project matching '{}'", sanitize_cli(query)))
         );
-        return Ok(());
+        return crate::exit_code::no_match();
     }
     if hits.len() > 1 {
         println!(
@@ -116,7 +116,7 @@ fn kill_named(
                 style::dim(sanitize_cli(&g.path))
             );
         }
-        return Ok(());
+        return crate::exit_code::no_match();
     }
     let g = hits[0];
     println!("{}\n", format_project_heading(&g.name, &g.path));
@@ -139,16 +139,16 @@ fn kill_named(
     }
     if !confirm(&project_kill_prompt(&g.name), assume_yes)? {
         println!("{}", style::warn("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
     let planned: Vec<PlannedKill> = g.processes.iter().cloned().map(PlannedKill::new).collect();
-    execute_cli(
+    let results = execute_cli(
         &planned,
         force,
         allow_other_users,
         ForcePrompt::PidStillAlive,
     )?;
-    Ok(())
+    crate::exit_code::finish_results(&results)
 }
 
 fn format_project_list_line(g: &ProjectGroup) -> String {

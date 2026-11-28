@@ -374,7 +374,29 @@ fn self_and_ancestor_pids(procs: &[ProcessInfo], self_pid: u32) -> HashSet<u32> 
     excluded
 }
 
-/// Kill-path selection for `sw <name>`, omitting `self_pid` and its ancestors.
+/// Thread ids of this process. Linux lists each thread as its own pid, and
+/// every thread's command line contains the search query.
+fn current_process_threads() -> HashSet<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut threads = HashSet::from([std::process::id()]);
+        if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
+            for entry in entries.flatten() {
+                if let Ok(tid) = entry.file_name().to_string_lossy().parse() {
+                    threads.insert(tid);
+                }
+            }
+        }
+        threads
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        HashSet::from([std::process::id()])
+    }
+}
+
+/// Kill-path selection for `sw <name>`, omitting `self_pid`, its ancestors,
+/// and the other threads of this process.
 ///
 /// The running `sw <query>` process, and a shell whose arguments contain that
 /// query, would otherwise match their own command line.
@@ -383,7 +405,10 @@ pub(crate) fn select_name_matches_from(
     procs: Vec<ProcessInfo>,
     self_pid: u32,
 ) -> Vec<ProcessInfo> {
-    let excluded = self_and_ancestor_pids(&procs, self_pid);
+    let mut excluded = self_and_ancestor_pids(&procs, self_pid);
+    if self_pid == std::process::id() {
+        excluded.extend(current_process_threads());
+    }
     let procs = procs
         .into_iter()
         .filter(|p| !excluded.contains(&p.pid))
@@ -792,6 +817,42 @@ mod tests {
             linked_proc(400, 1, "other", Some("unrelated")),
         ];
         assert_eq!(matched_pids("zzqqxx", procs, 200), vec![300]);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn other_thread_ids(self_pid: u32) -> Vec<u32> {
+        let mut tids = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
+            for entry in entries.flatten() {
+                let Ok(tid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if tid != self_pid {
+                    tids.push(tid);
+                }
+            }
+        }
+        tids
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn other_thread_ids(_self_pid: u32) -> Vec<u32> {
+        Vec::new()
+    }
+
+    #[test]
+    fn name_search_excludes_other_threads_of_this_process() {
+        let self_pid = std::process::id();
+        let command = "target/debug/sw zzqqxx-thread --dry-run";
+        let mut procs = vec![linked_proc(self_pid, 1, "sw", Some(command))];
+        for tid in other_thread_ids(self_pid) {
+            procs.push(linked_proc(tid, self_pid, "sw", Some(command)));
+        }
+        let pids = matched_pids("zzqqxx-thread", procs, self_pid);
+        assert!(
+            pids.is_empty(),
+            "this process's threads must not be kill targets: {pids:?}"
+        );
     }
 
     #[test]

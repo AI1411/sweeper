@@ -7,13 +7,27 @@ use sweeper::json_output;
 use sweeper::memory::MemorySort;
 use sweeper::tui;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> std::process::ExitCode {
     // Rust ignores SIGPIPE, so a closed pipe surfaces as EPIPE and `println!`
     // panics (`sw top | head`). Restore the default disposition so the process
     // ends on SIGPIPE with an empty stderr, like other Unix tools.
     #[cfg(unix)]
     reset_sigpipe();
 
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            if let Some(status) = err.downcast_ref::<sweeper::exit_code::Status>() {
+                std::process::ExitCode::from(status.code)
+            } else {
+                eprintln!("Error: {err:?}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if cli.json {
         json_output::prepare_json_mode();

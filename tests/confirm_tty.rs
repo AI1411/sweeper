@@ -221,11 +221,21 @@ fn listing_commands_run_without_a_terminal() {
         let output = run_sw(args, Some(b"y\n"));
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "sw {} should work without a terminal\nstdout={stdout}\nstderr={stderr}",
-            args.join(" ")
-        );
+        if args == [":1", "--dry-run"].as_slice()
+            && (stdout.contains("not in use") || stdout.contains("No listening"))
+        {
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "an unused port is no match\nstdout={stdout}\nstderr={stderr}"
+            );
+        } else {
+            assert!(
+                output.status.success(),
+                "sw {} should work without a terminal\nstdout={stdout}\nstderr={stderr}",
+                args.join(" ")
+            );
+        }
         assert!(
             !stderr.contains("non-terminal"),
             "listing command should not refuse stdin\nstderr={stderr}"
