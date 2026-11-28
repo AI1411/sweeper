@@ -142,7 +142,38 @@ pub struct CleanSummary {
     pub estimated_bytes: u64,
 }
 
+/// What PID 1 is on the host that produced the process snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitProcess {
+    /// PID 1 reparents orphans after their parent exits (Linux init/systemd).
+    Reaper,
+    /// PID 1 is launchd, the parent of GUI apps and user agents.
+    Launchd,
+}
+
+/// Init process for the OS this binary was built for.
+pub fn host_init_process() -> InitProcess {
+    if cfg!(target_os = "macos") {
+        InitProcess::Launchd
+    } else {
+        InitProcess::Reaper
+    }
+}
+
 pub fn propose_leftovers(procs: &[ProcessInfo], listening: &[(u16, u32)]) -> Vec<CleanCandidate> {
+    propose_leftovers_for(procs, listening, host_init_process(), &has_controlling_tty)
+}
+
+/// Propose leftovers with an explicit init process and controlling-TTY probe.
+///
+/// Tests pass [`InitProcess::Launchd`] to model macOS on any host. `has_tty`
+/// reports whether a pid has a controlling terminal.
+pub fn propose_leftovers_for(
+    procs: &[ProcessInfo],
+    listening: &[(u16, u32)],
+    init: InitProcess,
+    has_tty: &dyn Fn(u32) -> bool,
+) -> Vec<CleanCandidate> {
     let listen_pids: HashSet<u32> = listening.iter().map(|(_, pid)| *pid).collect();
     let pid_set: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
     let ports_by_pid: HashMap<u32, Vec<u16>> =
@@ -153,6 +184,14 @@ pub fn propose_leftovers(procs: &[ProcessInfo], listening: &[(u16, u32)]) -> Vec
                 acc
             });
     let by_pid: HashMap<u32, &ProcessInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let ctx = ReasonCtx {
+        by_pid: &by_pid,
+        listen_pids: &listen_pids,
+        pid_set: &pid_set,
+        ports_by_pid: &ports_by_pid,
+        init,
+        has_tty,
+    };
 
     let mut out: Vec<CleanCandidate> = procs
         .iter()
@@ -160,19 +199,11 @@ pub fn propose_leftovers(procs: &[ProcessInfo], listening: &[(u16, u32)]) -> Vec
         .filter_map(|p| {
             let (stack, stack_reason) = detect_dev_stack(p)?;
             let parent = by_pid.get(&p.ppid).copied();
-            let reasons = collect_reasons(
-                p,
-                parent,
-                &by_pid,
-                &listen_pids,
-                &pid_set,
-                &ports_by_pid,
-                &stack_reason,
-            );
+            let reasons = collect_reasons(p, parent, &stack_reason, &ctx);
             if reasons.is_empty() {
                 return None;
             }
-            if !is_candidate(&reasons) {
+            if !is_candidate(&reasons) || app_bundle_without_stronger_signal(p, &reasons) {
                 return None;
             }
             let mut tagged = reasons;
@@ -243,7 +274,8 @@ pub fn score_candidate(c: &CleanCandidate) -> u32 {
             "zombie" => 100,
             "orphan-parent" => 80,
             "orphan-parent-defunct" => 80,
-            "orphan-ppid" => 70,
+            // Under the medium cutoff (30) so this tag alone stays low confidence.
+            "orphan-ppid" => 20,
             "stale-server" => 60,
             "idle-listener" => 50,
             "listening" => 20,
@@ -398,10 +430,16 @@ fn detect_orphan_chain(
     p: &ProcessInfo,
     by_pid: &HashMap<u32, &ProcessInfo>,
     pid_set: &HashSet<u32>,
+    init: InitProcess,
 ) -> Option<&'static str> {
     let mut current_ppid = p.ppid;
     let mut seen = HashSet::new();
     while current_ppid != 0 && seen.insert(current_ppid) {
+        // launchd is PID 1 even when the snapshot omits it. A missing PID 1 is
+        // not a vanished shell.
+        if init == InitProcess::Launchd && current_ppid == 1 {
+            return None;
+        }
         if !pid_set.contains(&current_ppid) {
             return Some("orphan-parent");
         }
@@ -414,21 +452,27 @@ fn detect_orphan_chain(
     None
 }
 
+struct ReasonCtx<'a> {
+    by_pid: &'a HashMap<u32, &'a ProcessInfo>,
+    listen_pids: &'a HashSet<u32>,
+    pid_set: &'a HashSet<u32>,
+    ports_by_pid: &'a HashMap<u32, Vec<u16>>,
+    init: InitProcess,
+    has_tty: &'a dyn Fn(u32) -> bool,
+}
+
 fn collect_reasons(
     p: &ProcessInfo,
     parent: Option<&ProcessInfo>,
-    by_pid: &HashMap<u32, &ProcessInfo>,
-    listen_pids: &HashSet<u32>,
-    pid_set: &HashSet<u32>,
-    ports_by_pid: &HashMap<u32, Vec<u16>>,
     stack_reason: &str,
+    ctx: &ReasonCtx<'_>,
 ) -> Vec<String> {
     let mut reasons = vec![stack_reason.to_string()];
-    let listening = listen_pids.contains(&p.pid);
-    let active_session = is_likely_active_session(p, parent, by_pid, listening);
-    let orphan_ppid = !active_session && (p.ppid == 0 || p.ppid == 1);
+    let listening = ctx.listen_pids.contains(&p.pid);
+    let active_session = is_likely_active_session(p, parent, ctx.by_pid, listening);
+    let orphan_ppid = ppid_is_orphan(p, active_session, ctx.init, ctx.has_tty);
     let chain_orphan = if !active_session && !orphan_ppid {
-        detect_orphan_chain(p, by_pid, pid_set)
+        detect_orphan_chain(p, ctx.by_pid, ctx.pid_set, ctx.init)
     } else {
         None
     };
@@ -437,7 +481,7 @@ fn collect_reasons(
         && listening
         && p.run_time_secs >= IDLE_LISTENER_SECS
         && p.cpu < IDLE_CPU_THRESHOLD;
-    let listen_ports = ports_by_pid.get(&p.pid).cloned().unwrap_or_default();
+    let listen_ports = ctx.ports_by_pid.get(&p.pid).cloned().unwrap_or_default();
     let dev_port = p
         .ports
         .iter()
@@ -466,6 +510,104 @@ fn collect_reasons(
         reasons.push("dev-port".into());
     }
     reasons
+}
+
+/// PID 1 is an orphan signal when init reparents dead parents.
+///
+/// On macOS, launchd is PID 1 for every GUI app, so PPID 1 counts only with a
+/// second signal: no controlling TTY, and either a project working directory
+/// (or a command path inside one) or a dev-server command whose shell exited.
+fn ppid_is_orphan(
+    p: &ProcessInfo,
+    active_session: bool,
+    init: InitProcess,
+    has_tty: &dyn Fn(u32) -> bool,
+) -> bool {
+    if active_session {
+        return false;
+    }
+    if p.ppid == 0 {
+        return true;
+    }
+    if p.ppid != 1 {
+        return false;
+    }
+    match init {
+        InitProcess::Reaper => true,
+        InitProcess::Launchd => launchd_ppid1_has_second_signal(p, has_tty),
+    }
+}
+
+fn launchd_ppid1_has_second_signal(p: &ProcessInfo, has_tty: &dyn Fn(u32) -> bool) -> bool {
+    if executable_in_app_bundle(p) || has_tty(p.pid) {
+        return false;
+    }
+    cwd_inside_project(p) || command_inside_project(p) || command_matches_dev_server(p)
+}
+
+fn executable_in_app_bundle(p: &ProcessInfo) -> bool {
+    p.command.as_deref().is_some_and(path_in_app_bundle) || path_in_app_bundle(&p.name)
+}
+
+fn path_in_app_bundle(path: &str) -> bool {
+    path.to_lowercase().split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| matches!(c, '"' | '\''));
+        token.contains(".app/") || token.ends_with(".app")
+    })
+}
+
+/// `.app` executables are leftovers only with a signal other than `orphan-ppid`.
+fn app_bundle_without_stronger_signal(p: &ProcessInfo, reasons: &[String]) -> bool {
+    executable_in_app_bundle(p) && !has_stronger_leftover_signal(reasons)
+}
+
+fn has_stronger_leftover_signal(reasons: &[String]) -> bool {
+    reasons.iter().any(|r| {
+        matches!(
+            r.as_str(),
+            "zombie" | "orphan-parent" | "orphan-parent-defunct" | "stale-server" | "idle-listener"
+        )
+    })
+}
+
+fn cwd_inside_project(p: &ProcessInfo) -> bool {
+    let Some(cwd) = p.cwd.as_deref() else {
+        return false;
+    };
+    crate::project::infer_project(&project_probe(Some(cwd), None)).is_some()
+}
+
+fn command_inside_project(p: &ProcessInfo) -> bool {
+    let Some(cmd) = p.command.as_deref() else {
+        return false;
+    };
+    crate::project::infer_project(&project_probe(None, Some(cmd))).is_some()
+}
+
+fn project_probe(cwd: Option<&str>, command: Option<&str>) -> ProcessInfo {
+    ProcessInfo {
+        pid: 0,
+        ppid: 0,
+        name: String::new(),
+        cpu: 0.0,
+        memory_bytes: 0,
+        ports: Vec::new(),
+        command: command.map(str::to_string),
+        cwd: cwd.map(str::to_string),
+        run_time_secs: 0,
+        start_time: 0,
+        is_zombie: false,
+    }
+}
+
+fn command_matches_dev_server(p: &ProcessInfo) -> bool {
+    let Some(cmd) = p.command.as_deref() else {
+        return false;
+    };
+    let cmd_l = cmd.to_lowercase();
+    CMD_PATTERNS
+        .iter()
+        .any(|pat| pat.patterns.iter().any(|needle| cmd_l.contains(needle)))
 }
 
 fn is_candidate(reasons: &[String]) -> bool {
@@ -739,6 +881,25 @@ mod tests {
             reasons: vec!["orphan-parent".into()],
         };
         assert_eq!(confidence_level(&orphan), "high");
+    }
+
+    #[test]
+    fn orphan_ppid_alone_is_at_most_low_confidence() {
+        let c = CleanCandidate {
+            process: proc_with(1, 1, "chrome", 0.0, 3600, vec![], None),
+            reasons: vec!["name:chrome".into(), "orphan-ppid".into()],
+        };
+        assert_eq!(score_candidate(&c), 20);
+        assert_eq!(confidence_level(&c), "low");
+    }
+
+    #[test]
+    fn orphan_ppid_with_stale_server_stays_high() {
+        let c = CleanCandidate {
+            process: proc_with(1, 1, "node", 0.0, STALE_SERVER_SECS, vec![3000], None),
+            reasons: vec!["orphan-ppid".into(), "stale-server".into()],
+        };
+        assert_eq!(confidence_level(&c), "high");
     }
 
     #[test]
