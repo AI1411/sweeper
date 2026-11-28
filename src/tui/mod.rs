@@ -351,23 +351,24 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
         roots
     };
 
-    let targets: Vec<(u32, String)> = pids
+    let targets: Vec<(u32, String, u64)> = pids
         .iter()
         .map(|pid| {
             let info = app.processes.iter().find(|p| p.pid == *pid);
             let name = info.map(|p| p.name.clone()).unwrap_or_else(|| "?".into());
-            (*pid, name)
+            let start_time = info.map(|p| p.start_time).unwrap_or(0);
+            (*pid, name, start_time)
         })
         .collect();
-    let target_refs: Vec<(u32, &str)> = targets
+    let target_refs: Vec<(u32, &str, u64)> = targets
         .iter()
-        .map(|(pid, name)| (*pid, name.as_str()))
+        .map(|(pid, name, start_time)| (*pid, name.as_str(), *start_time))
         .collect();
     let outcomes = kill_pids_batch(&target_refs, KillOptions::new(force, app.allow_other_users))?;
 
     let mut killed = 0;
     let mut results = Vec::new();
-    for ((pid, name), (_, outcome)) in targets.into_iter().zip(outcomes) {
+    for ((pid, name, _), (_, outcome)) in targets.into_iter().zip(outcomes) {
         let info = app.processes.iter().find(|p| p.pid == pid);
         let ports = info.map(|p| p.ports.clone()).unwrap_or_default();
         let mem = info.map(|p| p.memory_bytes).unwrap_or(0);
@@ -413,7 +414,9 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) -> anyhow::Result<()> 
     let skipped: Vec<String> = results
         .iter()
         .filter_map(|result| match result.outcome {
-            KillOutcome::SkippedProtected(_) => Some(result.outcome.to_string()),
+            KillOutcome::SkippedProtected(_) | KillOutcome::AlreadyGone => {
+                Some(result.outcome.to_string())
+            }
             _ => None,
         })
         .collect();

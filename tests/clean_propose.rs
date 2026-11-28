@@ -22,6 +22,7 @@ fn proc(
         command: command.map(str::to_string),
         cwd: None,
         run_time_secs,
+        start_time: 0,
         is_zombie: false,
     }
 }
@@ -37,6 +38,7 @@ fn zombie(pid: u32, ppid: u32, name: &str, run_time_secs: u64) -> ProcessInfo {
         command: None,
         cwd: None,
         run_time_secs,
+        start_time: 0,
         is_zombie: true,
     }
 }

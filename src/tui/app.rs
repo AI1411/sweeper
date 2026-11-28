@@ -937,6 +937,7 @@ mod tests {
             command: None,
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }
     }
@@ -1014,6 +1015,7 @@ mod tests {
                 ),
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ]);
@@ -1078,6 +1080,7 @@ mod tests {
             command: Some("./node_modules/.bin/vite".into()),
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }]);
         app.refilter();
@@ -1156,6 +1159,7 @@ mod tests {
             command: Some("node ./next dev".into()),
             cwd: Some("/Users/dev/my-app".into()),
             run_time_secs: 8040,
+            start_time: 0,
             is_zombie: false,
         }]);
         app.refilter();
@@ -1180,6 +1184,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -1192,6 +1197,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -1219,6 +1225,7 @@ mod tests {
             command: None,
             cwd: Some("/Users/me/my-app".into()),
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }]);
         app.toggle_project_view();
@@ -1239,6 +1246,7 @@ mod tests {
                 command: None,
                 cwd: Some("/Users/me/my-app".into()),
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -1251,6 +1259,7 @@ mod tests {
                 command: None,
                 cwd: Some("/Users/me/my-app".into()),
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ]);
@@ -1271,6 +1280,7 @@ mod tests {
             command: None,
             cwd: Some("/Users/me/my-app".into()),
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }]);
         app.toggle_project_view();
@@ -1292,6 +1302,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -1304,6 +1315,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -1316,6 +1328,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];

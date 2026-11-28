@@ -79,11 +79,17 @@ pub fn run_clean(
         let mut outcome = kill_pid(
             p.pid,
             &p.name,
+            p.start_time,
             KillOptions::new(use_force, allow_other_users),
         )?;
         if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
             use_force = true;
-            outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
+            outcome = kill_pid(
+                p.pid,
+                &p.name,
+                p.start_time,
+                KillOptions::new(true, allow_other_users),
+            )?;
         }
         let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
             KillSignal::Kill

@@ -23,6 +23,7 @@ fn proc(pid: u32, name: &str, ports: Vec<u16>) -> ProcessInfo {
         command: None,
         cwd: None,
         run_time_secs: 0,
+        start_time: 0,
         is_zombie: false,
     }
 }
@@ -139,6 +140,7 @@ fn k_shows_kill_preview_in_status() {
         command: Some("./node_modules/.bin/vite".into()),
         cwd: None,
         run_time_secs: 0,
+        start_time: 0,
         is_zombie: false,
     }]);
     handle_test_key(&mut app, press(KeyCode::Char('k')));

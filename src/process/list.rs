@@ -60,6 +60,7 @@ fn process_info_from_sys(pid: sysinfo::Pid, proc_: &sysinfo::Process) -> Process
         command,
         cwd: proc_.cwd().map(|p| p.to_string_lossy().into_owned()),
         run_time_secs: proc_.run_time(),
+        start_time: proc_.start_time(),
         is_zombie: matches!(proc_.status(), ProcessStatus::Zombie),
     }
 }
@@ -86,6 +87,7 @@ fn reconcile_process_list(procs: &mut Vec<ProcessInfo>, sys: &System) {
             p.command.clone_from(&fresh.command);
             p.cwd.clone_from(&fresh.cwd);
             p.run_time_secs = fresh.run_time_secs;
+            p.start_time = fresh.start_time;
             p.is_zombie = fresh.is_zombie;
         }
     }
@@ -430,6 +432,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -442,6 +445,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -462,6 +466,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -474,6 +479,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -494,6 +500,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -506,6 +513,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -526,6 +534,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -538,6 +547,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -564,6 +574,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
             ProcessInfo {
@@ -576,6 +587,7 @@ mod tests {
                 command: None,
                 cwd: None,
                 run_time_secs: 0,
+                start_time: 0,
                 is_zombie: false,
             },
         ];
@@ -622,6 +634,7 @@ mod tests {
             command: command.map(str::to_string),
             cwd: None,
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }
     }
@@ -736,6 +749,20 @@ mod tests {
         assert!(pids.contains(&30), "{pids:?}");
         assert!(!pids.contains(&20), "{pids:?}");
         assert!(!pids.contains(&10), "{pids:?}");
+    }
+
+    #[test]
+    fn snapshot_records_process_start_time() {
+        let procs = list_processes();
+        let me = procs
+            .iter()
+            .find(|p| p.pid == std::process::id())
+            .expect("current process is in the snapshot");
+        assert!(
+            me.start_time > 0,
+            "start time should be seconds since the epoch, got {}",
+            me.start_time
+        );
     }
 
     #[test]

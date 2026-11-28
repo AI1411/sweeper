@@ -260,6 +260,7 @@ mod tests {
             command: command.map(str::to_string),
             cwd: cwd.map(str::to_string),
             run_time_secs: 0,
+            start_time: 0,
             is_zombie: false,
         }
     }

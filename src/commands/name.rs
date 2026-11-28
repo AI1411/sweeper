@@ -101,6 +101,7 @@ fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Re
     let mut outcome = kill_pid(
         p.pid,
         &p.name,
+        p.start_time,
         KillOptions::new(use_force, allow_other_users),
     )?;
     if outcome == KillOutcome::StillAlive
@@ -108,7 +109,12 @@ fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Re
         && confirm(&format!("PID {} still alive. Force kill?", p.pid))?
     {
         use_force = true;
-        outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
+        outcome = kill_pid(
+            p.pid,
+            &p.name,
+            p.start_time,
+            KillOptions::new(true, allow_other_users),
+        )?;
     }
     let signal = if use_force && outcome == KillOutcome::ForceKilled {
         KillSignal::Kill

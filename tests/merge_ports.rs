@@ -12,6 +12,7 @@ fn proc(pid: u32, name: &str) -> ProcessInfo {
         command: None,
         cwd: None,
         run_time_secs: 0,
+        start_time: 0,
         is_zombie: false,
     }
 }
