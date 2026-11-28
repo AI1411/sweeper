@@ -1,5 +1,5 @@
 use crate::history::{append_entry, entry_for_process, KillSignal};
-use crate::process::kill::{kill_pid, KillOutcome};
+use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::{find_by_name_fuzzy, list_processes};
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::tree::collect_tree_pids;
@@ -10,7 +10,13 @@ use crate::style;
 use super::confirm::confirm;
 use super::select::{confirm_or_pick, print_name_match_table, ParseHigh};
 
-pub fn run_name(query: &str, force: bool, tree: bool, dry_run: bool) -> anyhow::Result<()> {
+pub fn run_name(
+    query: &str,
+    force: bool,
+    tree: bool,
+    dry_run: bool,
+    allow_other_users: bool,
+) -> anyhow::Result<()> {
     let mut matches = find_by_name_fuzzy(query);
     if matches.is_empty() {
         println!(
@@ -45,7 +51,7 @@ pub fn run_name(query: &str, force: bool, tree: bool, dry_run: bool) -> anyhow::
 
     if dry_run {
         let roots: Vec<u32> = targets.iter().map(|p| p.pid).collect();
-        let planned = plan_kills(&all, &roots, tree);
+        let planned = plan_kills(&all, &roots, tree, allow_other_users);
         print_dry_run(&planned, tree);
         return Ok(());
     }
@@ -63,7 +69,7 @@ pub fn run_name(query: &str, force: bool, tree: bool, dry_run: bool) -> anyhow::
     let mut outcomes = Vec::new();
     for idx in chosen {
         let p = &targets[idx];
-        let outcome = kill_one(p, force)?;
+        let outcome = kill_one(p, force, allow_other_users)?;
         outcomes.push(report::KillResult::new(
             p.memory_bytes,
             p.ports.clone(),
@@ -90,15 +96,19 @@ fn expand_targets(all: &[ProcessInfo], matches: &[ProcessInfo], tree: bool) -> V
         .collect()
 }
 
-fn kill_one(p: &ProcessInfo, force: bool) -> anyhow::Result<KillOutcome> {
+fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Result<KillOutcome> {
     let mut use_force = force;
-    let mut outcome = kill_pid(p.pid, &p.name, use_force)?;
+    let mut outcome = kill_pid(
+        p.pid,
+        &p.name,
+        KillOptions::new(use_force, allow_other_users),
+    )?;
     if outcome == KillOutcome::StillAlive
         && !use_force
         && confirm(&format!("PID {} still alive. Force kill?", p.pid))?
     {
         use_force = true;
-        outcome = kill_pid(p.pid, &p.name, true)?;
+        outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
     }
     let signal = if use_force && outcome == KillOutcome::ForceKilled {
         KillSignal::Kill
@@ -110,7 +120,7 @@ fn kill_one(p: &ProcessInfo, force: bool) -> anyhow::Result<KillOutcome> {
         &p.name,
         p.ports.clone(),
         signal,
-        format!("{outcome:?}"),
+        outcome.to_string(),
         Some(p),
     ));
     println!(

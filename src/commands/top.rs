@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use crate::history::{append_entry, entry_for_process, KillSignal};
-use crate::process::kill::{kill_pid, KillOutcome};
+use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
@@ -10,7 +10,13 @@ use crate::style;
 
 use super::confirm::confirm;
 
-pub fn run_top(force: bool, tree: bool, dry_run: bool, json: bool) -> anyhow::Result<()> {
+pub fn run_top(
+    force: bool,
+    tree: bool,
+    dry_run: bool,
+    json: bool,
+    allow_other_users: bool,
+) -> anyhow::Result<()> {
     let procs = list_processes();
     let cpu_leaders = top_by_cpu(&procs, 10);
     let mem_leaders = top_by_memory(&procs, 10);
@@ -82,7 +88,7 @@ pub fn run_top(force: bool, tree: bool, dry_run: bool, json: bool) -> anyhow::Re
 
     let mut outcomes = Vec::new();
     for target in targets {
-        let outcome = kill_one(&target, force)?;
+        let outcome = kill_one(&target, force, allow_other_users)?;
         outcomes.push(report::KillResult::new(
             target.memory_bytes,
             target.ports.clone(),
@@ -157,15 +163,19 @@ fn print_leader(rank: usize, p: &ProcessInfo, memory_list: bool) {
     );
 }
 
-fn kill_one(p: &ProcessInfo, force: bool) -> anyhow::Result<KillOutcome> {
+fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Result<KillOutcome> {
     let mut use_force = force;
-    let mut outcome = kill_pid(p.pid, &p.name, use_force)?;
+    let mut outcome = kill_pid(
+        p.pid,
+        &p.name,
+        KillOptions::new(use_force, allow_other_users),
+    )?;
     if outcome == KillOutcome::StillAlive
         && !use_force
         && confirm(&format!("PID {} still alive. Force kill?", p.pid))?
     {
         use_force = true;
-        outcome = kill_pid(p.pid, &p.name, true)?;
+        outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
     }
     let signal = if use_force && outcome == KillOutcome::ForceKilled {
         KillSignal::Kill
@@ -177,7 +187,7 @@ fn kill_one(p: &ProcessInfo, force: bool) -> anyhow::Result<KillOutcome> {
         &p.name,
         p.ports.clone(),
         signal,
-        format!("{outcome:?}"),
+        outcome.to_string(),
         Some(p),
     ));
     println!(

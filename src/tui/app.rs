@@ -57,6 +57,8 @@ pub struct App {
     pub confirming_reclaim: bool,
     pub show_help_overlay: bool,
     pub sort_mode: SortMode,
+    /// When set, kill may target processes owned by another user.
+    pub allow_other_users: bool,
     snapshot: ProcessSnapshot,
     pub dirty: bool,
 }
@@ -93,6 +95,7 @@ impl App {
             confirming_reclaim: false,
             show_help_overlay: false,
             sort_mode: SortMode::Default,
+            allow_other_users: false,
             snapshot,
             dirty: true,
         };

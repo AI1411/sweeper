@@ -17,6 +17,8 @@ Sweeper is a developer-focused CLI and TUI for finding leftover dev processes an
 
 Default signal is SIGTERM. SIGKILL requires **--force** or TUI `K` after confirmation.
 
+PID 0, PID 1, **sw** itself, its ancestor processes, and targets with an unknown name are skipped. A process owned by another user is skipped unless **--allow-other-users** is set.
+
 A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
 
 Pass one process name, or one or more ports. A name together with a port, or more than one name, is a usage error (exit 2). Several ports (`sw :3000 :3001`, `sw :3000-3010`) are still accepted.
@@ -51,6 +53,9 @@ Show kill targets without sending signals.
 
 **--json**  
 Emit JSON on **ports**, **clean**, **project**, and **history** (colors disabled).
+
+**--allow-other-users**  
+Allow killing processes owned by another user. Required when **sw** is run as root and the target belongs to someone else.
 
 **-h**, **--help**  
 Print help.

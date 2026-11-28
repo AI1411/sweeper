@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::history::{append_entry, entry_for_process, KillSignal};
-use crate::process::kill::{kill_pid, KillOutcome};
+use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{pids_for_port, pids_for_ports};
@@ -91,7 +91,13 @@ fn collect_unique_targets(
     Ok((targets, unused))
 }
 
-pub fn run_ports(ports: &[u16], force: bool, tree: bool, dry_run: bool) -> anyhow::Result<()> {
+pub fn run_ports(
+    ports: &[u16],
+    force: bool,
+    tree: bool,
+    dry_run: bool,
+    allow_other_users: bool,
+) -> anyhow::Result<()> {
     let procs = list_processes();
     let (targets, unused) = collect_unique_targets(&procs, ports)?;
 
@@ -119,7 +125,7 @@ pub fn run_ports(ports: &[u16], force: bool, tree: bool, dry_run: bool) -> anyho
     let root_pids: Vec<u32> = targets.iter().map(|t| t.pid).collect();
 
     if dry_run {
-        let planned = plan_kills(&procs, &root_pids, tree);
+        let planned = plan_kills(&procs, &root_pids, tree, allow_other_users);
         print_dry_run(&planned, tree);
         return Ok(());
     }
@@ -161,10 +167,10 @@ pub fn run_ports(ports: &[u16], force: bool, tree: bool, dry_run: bool) -> anyho
             .unwrap_or_default();
 
         let mut use_force = force;
-        let mut outcome = kill_pid(pid, name, use_force)?;
+        let mut outcome = kill_pid(pid, name, KillOptions::new(use_force, allow_other_users))?;
         if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
             use_force = true;
-            outcome = kill_pid(pid, name, true)?;
+            outcome = kill_pid(pid, name, KillOptions::new(true, allow_other_users))?;
         }
         let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
             KillSignal::Kill
@@ -177,7 +183,7 @@ pub fn run_ports(ports: &[u16], force: bool, tree: bool, dry_run: bool) -> anyho
             name,
             ports_rec.clone(),
             signal,
-            format!("{outcome:?}"),
+            outcome.to_string(),
             info,
         ));
         println!(

@@ -117,6 +117,7 @@ fn format_kill_summary_from_parts(count: usize, bytes: u64, ports: &[u16]) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::kill::SkipReason;
 
     #[test]
     fn sums_only_successful() {
@@ -124,7 +125,7 @@ mod tests {
             (100u64, KillOutcome::Terminated),
             (50, KillOutcome::StillAlive),
             (25, KillOutcome::ForceKilled),
-            (10, KillOutcome::SkippedProtected),
+            (10, KillOutcome::SkippedProtected(SkipReason::ProtectedName)),
         ];
         assert_eq!(freed_bytes(&rows), 125);
     }

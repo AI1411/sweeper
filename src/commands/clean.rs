@@ -14,13 +14,19 @@ use crate::memory::{
     collect_memory_report, estimate_reclaim, execute_reclaim, format_bytes, format_estimate,
     format_reclaim_result, LiveReclaimBackend, ReclaimEstimate, ReclaimResult,
 };
-use crate::process::kill::{kill_pid, KillOutcome};
+use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
 use crate::style;
 
-pub fn run_clean(force: bool, exclude: &[String], dry_run: bool, json: bool) -> anyhow::Result<()> {
+pub fn run_clean(
+    force: bool,
+    exclude: &[String],
+    dry_run: bool,
+    json: bool,
+    allow_other_users: bool,
+) -> anyhow::Result<()> {
     let mut procs = list_processes();
     let ports = listening_ports().unwrap_or_default();
     merge_ports(&mut procs, &ports);
@@ -56,7 +62,7 @@ pub fn run_clean(force: bool, exclude: &[String], dry_run: bool, json: bool) -> 
     }
     if dry_run {
         let roots: Vec<u32> = proposals.iter().map(|c| c.process.pid).collect();
-        let planned = plan_kills(&procs, &roots, false);
+        let planned = plan_kills(&procs, &roots, false, allow_other_users);
         print_dry_run(&planned, false);
         return Ok(());
     }
@@ -70,10 +76,14 @@ pub fn run_clean(force: bool, exclude: &[String], dry_run: bool, json: bool) -> 
         let c = &proposals[idx];
         let p = &c.process;
         let mut use_force = force;
-        let mut outcome = kill_pid(p.pid, &p.name, use_force)?;
+        let mut outcome = kill_pid(
+            p.pid,
+            &p.name,
+            KillOptions::new(use_force, allow_other_users),
+        )?;
         if outcome == KillOutcome::StillAlive && !use_force && confirm("Force kill?")? {
             use_force = true;
-            outcome = kill_pid(p.pid, &p.name, true)?;
+            outcome = kill_pid(p.pid, &p.name, KillOptions::new(true, allow_other_users))?;
         }
         let signal = if use_force && matches!(outcome, KillOutcome::ForceKilled) {
             KillSignal::Kill
@@ -85,7 +95,7 @@ pub fn run_clean(force: bool, exclude: &[String], dry_run: bool, json: bool) -> 
             &p.name,
             p.ports.clone(),
             signal,
-            format!("{outcome:?}"),
+            outcome.to_string(),
             Some(p),
         ));
         println!(

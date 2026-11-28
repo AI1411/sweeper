@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- Kill guards reject PID 0, PID 1, the running `sw` process, its ancestors, unknown names (`?`), and processes owned by another user. Other users require `--allow-other-users`. Skipped targets are reported as `SkippedProtected` with the reason.
 - A name together with a port (`sw node :3000`), or more than one name (`sw node python`), is a usage error (exit 2). Sweeper no longer keeps the first name and drops the rest.
 - `sw ""` and whitespace-only name queries exit with a usage error instead of matching every process. Name search also skips the running `sw` process and its ancestors.
 - `sw <name>` selects exact, prefix, and substring matches on the process name, plus command-line substrings. Subsequence matches stay in the TUI search only. Command-line-only rows are marked `cmd`.

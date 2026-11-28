@@ -27,7 +27,13 @@ fn bash_completion_contains_subcommands() {
             "missing subcommand {cmd} in bash completion"
         );
     }
-    for flag in ["--force", "--tree", "--dry-run", "--json"] {
+    for flag in [
+        "--force",
+        "--tree",
+        "--dry-run",
+        "--json",
+        "--allow-other-users",
+    ] {
         assert!(
             script.contains(flag),
             "missing flag {flag} in bash completion"

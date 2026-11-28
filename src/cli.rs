@@ -62,7 +62,9 @@ pub enum MemoryAction {
     about = "Sweep unwanted processes away",
     long_about = "Sweeper (sw) — developer-focused process browser and safe killer.\n\n\
 Safety: default SIGTERM; SIGKILL only with --force or TUI K. Protected system daemons \
-cannot be killed. sw clean proposes leftovers — it never auto-kills.\n\n\
+cannot be killed. PID 0, PID 1, this process, its ancestors, and unknown names are \
+skipped. Processes owned by another user need --allow-other-users. sw clean proposes \
+leftovers — it never auto-kills.\n\n\
 One process name (`sw node`), or one or more ports (`sw :3000`, `sw :3000 :3001`). \
 A name together with a port, or more than one name, is a usage error (exit 2).\n\n\
 Run `sw doctor` to diagnose setup issues (permissions, port lookup, config paths).\n\n\
@@ -92,6 +94,10 @@ pub struct CliArgs {
     #[arg(long, global = true)]
     pub json: bool,
 
+    /// Allow killing processes owned by another user (for example under sudo)
+    #[arg(long = "allow-other-users", global = true)]
+    pub allow_other_users: bool,
+
     #[command(subcommand)]
     subcommand: Option<RawSub>,
 
@@ -109,6 +115,7 @@ pub struct Cli {
     pub tree: bool,
     pub dry_run: bool,
     pub json: bool,
+    pub allow_other_users: bool,
     pub target: Target,
 }
 
@@ -227,6 +234,7 @@ impl Cli {
         let mut tree = args.tree;
         let mut dry_run = args.dry_run;
         let mut json = args.json;
+        let mut allow_other_users = args.allow_other_users;
         let mut raw_targets = Vec::new();
         // Clap consumes a leading `--`. A hyphen-prefixed value with no earlier
         // positional is that escaped name, and everything after it is literal too.
@@ -248,6 +256,7 @@ impl Cli {
                 "--tree" => tree = true,
                 "--dry-run" => dry_run = true,
                 "--json" => json = true,
+                "--allow-other-users" => allow_other_users = true,
                 _ => unknown_flag(&t),
             }
         }
@@ -263,6 +272,7 @@ impl Cli {
             tree,
             dry_run,
             json,
+            allow_other_users,
             target,
         }
     }
