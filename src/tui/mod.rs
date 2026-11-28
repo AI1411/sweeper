@@ -929,6 +929,9 @@ mod tests {
 
     #[test]
     fn terminal_guard_restores_when_scope_panics() {
+        // `catch_unwind` still runs the process-wide panic hook. Hold the same
+        // lock as the hook test so the two cannot swap that hook under each other.
+        let _hook_lock = panic_hook_lock();
         let restored = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&restored);
         let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -964,11 +967,17 @@ mod tests {
         };
 
         let print_log = Arc::clone(&log);
-        std::panic::set_hook(Box::new(move |_| {
-            print_log
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .push("print");
+        std::panic::set_hook(Box::new(move |info| {
+            let ours = info
+                .payload()
+                .downcast_ref::<&str>()
+                .is_some_and(|message| *message == "tui boom");
+            if ours {
+                print_log
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .push("print");
+            }
         }));
 
         let restore_log = Arc::clone(&log);
