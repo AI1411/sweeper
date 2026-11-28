@@ -10,6 +10,7 @@ fn memory_mb_converts_bytes() {
         memory_bytes: 5 * 1024 * 1024,
         ports: vec![],
         command: None,
+        argv: Vec::new(),
         cwd: None,
         run_time_secs: 0,
         start_time: 0,

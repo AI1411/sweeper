@@ -35,17 +35,15 @@ impl Default for ProcessSnapshot {
 
 fn process_info_from_sys(pid: sysinfo::Pid, proc_: &sysinfo::Process) -> ProcessInfo {
     let name = proc_.name().to_string_lossy().into_owned();
-    let command = {
-        let args: Vec<String> = proc_
-            .cmd()
-            .iter()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        if args.is_empty() {
-            None
-        } else {
-            Some(args.join(" "))
-        }
+    let argv: Vec<String> = proc_
+        .cmd()
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let command = if argv.is_empty() {
+        None
+    } else {
+        Some(argv.join(" "))
     };
     ProcessInfo {
         pid: pid.as_u32(),
@@ -54,6 +52,7 @@ fn process_info_from_sys(pid: sysinfo::Pid, proc_: &sysinfo::Process) -> Process
         cpu: proc_.cpu_usage(),
         memory_bytes: proc_.memory(),
         ports: Vec::new(),
+        argv,
         command,
         cwd: proc_.cwd().map(|p| p.to_string_lossy().into_owned()),
         run_time_secs: proc_.run_time(),
@@ -81,6 +80,7 @@ fn reconcile_process_list(procs: &mut Vec<ProcessInfo>, sys: &System) {
             p.name.clone_from(&fresh.name);
             p.cpu = fresh.cpu;
             p.memory_bytes = fresh.memory_bytes;
+            p.argv.clone_from(&fresh.argv);
             p.command.clone_from(&fresh.command);
             p.cwd.clone_from(&fresh.cwd);
             p.run_time_secs = fresh.run_time_secs;
@@ -474,6 +474,7 @@ mod tests {
                 memory_bytes: 500,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -487,6 +488,7 @@ mod tests {
                 memory_bytes: 1000,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -508,6 +510,7 @@ mod tests {
                 memory_bytes: 500,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -521,6 +524,7 @@ mod tests {
                 memory_bytes: 9000,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -542,6 +546,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -555,6 +560,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -576,6 +582,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![8080],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -589,6 +596,7 @@ mod tests {
                 memory_bytes: 0,
                 ports: vec![3000],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -616,6 +624,7 @@ mod tests {
                 memory_bytes: 500,
                 ports: vec![],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -629,6 +638,7 @@ mod tests {
                 memory_bytes: 1000,
                 ports: vec![3000],
                 command: None,
+                argv: Vec::new(),
                 cwd: None,
                 run_time_secs: 0,
                 start_time: 0,
@@ -693,6 +703,7 @@ mod tests {
             memory_bytes: 0,
             ports: vec![],
             command: command.map(str::to_string),
+            argv: Vec::new(),
             cwd: None,
             run_time_secs: 0,
             start_time: 0,

@@ -10,6 +10,7 @@ fn proc(pid: u32, name: &str) -> ProcessInfo {
         memory_bytes: 0,
         ports: Vec::new(),
         command: None,
+        argv: Vec::new(),
         cwd: None,
         run_time_secs: 0,
         start_time: 0,

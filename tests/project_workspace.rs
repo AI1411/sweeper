@@ -14,6 +14,7 @@ fn proc(pid: u32, ppid: u32, name: &str, cwd: Option<&str>) -> ProcessInfo {
         memory_bytes: 0,
         ports: vec![],
         command: None,
+        argv: Vec::new(),
         cwd: cwd.map(str::to_string),
         run_time_secs: 0,
         start_time: 0,
@@ -49,9 +50,15 @@ fn groups_monorepo_packages_separately() {
 
 #[test]
 fn worktree_paths_are_distinct_groups() {
+    let tmp = TempDir::new().unwrap();
+    let a = tmp.path().join("my-app-worktree-a");
+    let b = tmp.path().join("my-app-worktree-b");
+    for dir in [&a, &b] {
+        fs::create_dir_all(dir.join(".git")).unwrap();
+    }
     let procs = vec![
-        proc(1, 10, "node", Some("/Users/dev/my-app-worktree-a")),
-        proc(2, 10, "node", Some("/Users/dev/my-app-worktree-b")),
+        proc(1, 10, "node", Some(a.to_str().unwrap())),
+        proc(2, 10, "node", Some(b.to_str().unwrap())),
     ];
     let groups = group_projects(&procs);
     assert_eq!(groups.len(), 2);
@@ -59,8 +66,12 @@ fn worktree_paths_are_distinct_groups() {
 
 #[test]
 fn tmux_session_label_on_group() {
+    let tmp = TempDir::new().unwrap();
+    let web = tmp.path().join("my-monorepo/apps/web");
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("package.json"), "{}\n").unwrap();
     let tmux = proc(10, 1, "tmux", None);
-    let child = proc(100, 10, "node", Some("/Users/dev/my-monorepo/apps/web"));
+    let child = proc(100, 10, "node", Some(web.to_str().unwrap()));
     let by_pid: HashMap<u32, &ProcessInfo> = [(10, &tmux)].into_iter().collect();
     assert_eq!(
         infer_session_label(&child, &by_pid).as_deref(),
