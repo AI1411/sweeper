@@ -2,8 +2,13 @@
 name = "sweeper"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.95"
 description = "Sweep unwanted processes away"
+readme = "README.md"
+repository = "https://github.com/AI1411/sweeper"
 license = "MIT"
+keywords = ["cli", "tui", "process", "ports", "macos"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "sw"
@@ -30,3 +35,8 @@ libproc = "0.14.11"
 
 [dev-dependencies]
 tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
