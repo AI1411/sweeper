@@ -201,7 +201,9 @@ fn run_event_loop<B: Backend, E: EventSource>(
         }
 
         if app.dirty {
-            terminal.draw(|frame| ui::draw(frame, app))?;
+            terminal
+                .draw(|frame| ui::draw(frame, app))
+                .map_err(|err| anyhow::anyhow!("{err}"))?;
             #[cfg(test)]
             publish_test_status(&app.status);
             app.clear_dirty();
@@ -498,7 +500,9 @@ fn request_kill_preview<B: Backend>(
     tree: bool,
 ) -> anyhow::Result<()> {
     app.request_kill_confirm(force, tree);
-    terminal.draw(|frame| ui::draw(frame, app))?;
+    terminal
+        .draw(|frame| ui::draw(frame, app))
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
     Ok(())
 }
 
