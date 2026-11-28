@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- Upgrade `nix` from 0.29.0 to 0.32.0. Signal, flock, and process calls keep the same `nix` wrappers; `pipe` now returns owned file descriptors.
 - Upgrade `directories` from 5.0.1 to 6.0.0. Config, cache, history, and home paths still come from `ProjectDirs` and `UserDirs`; the bump updates `dirs-sys` to 0.5.0.
 - A name query no longer matches this process's other threads, so a token that appears only on `sw`'s own command line is a real no-match.
 - Target commands report a status scripts can branch on: 0 when every confirmed target terminated, 1 when a name, port, or project query matches nothing, 2 for a usage error, 3 when a target is still alive or was skipped, and 130 when a confirmation is cancelled. The table is in `--help`, the README, and `docs/sw.1.md`.
