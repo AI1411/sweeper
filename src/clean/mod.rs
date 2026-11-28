@@ -195,7 +195,8 @@ pub fn propose_leftovers_for(
 
     let mut out: Vec<CleanCandidate> = procs
         .iter()
-        .filter(|p| !is_protected(&p.name))
+        // A zombie has already exited and ignores signals, so it is never a kill target.
+        .filter(|p| !is_protected(&p.name) && !p.is_zombie)
         .filter_map(|p| {
             let (stack, stack_reason) = detect_dev_stack(p)?;
             let parent = by_pid.get(&p.ppid).copied();
@@ -241,6 +242,74 @@ fn confidence_rank(level: &str) -> u8 {
     }
 }
 
+/// An exited process still waiting to be reaped. Shown as information, not a kill target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZombieNotice {
+    pub pid: u32,
+    pub name: String,
+    pub parent_pid: u32,
+    pub parent_name: String,
+    /// Names the parent process that has to reap this zombie.
+    pub suggested_action: String,
+}
+
+impl ZombieNotice {
+    /// One informational line: process, parent pid, and parent name.
+    pub fn listing_line(&self) -> String {
+        format!(
+            "{} pid {} parent {} (pid {})",
+            self.name, self.pid, self.parent_name, self.parent_pid
+        )
+    }
+}
+
+pub fn zombie_notices(procs: &[ProcessInfo]) -> Vec<ZombieNotice> {
+    zombie_notices_for(procs, host_init_process())
+}
+
+/// Like [`zombie_notices`], with an explicit init process for a missing PID 1.
+pub fn zombie_notices_for(procs: &[ProcessInfo], init: InitProcess) -> Vec<ZombieNotice> {
+    let by_pid: HashMap<u32, &ProcessInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let mut notices: Vec<ZombieNotice> = procs
+        .iter()
+        .filter(|p| p.is_zombie && !is_protected(&p.name))
+        .map(|p| {
+            let parent_name = parent_display_name(p.ppid, &by_pid, init);
+            let suggested_action = format!(
+                "This zombie ignores signals. Parent {parent_name} (pid {}) must reap it",
+                p.ppid
+            );
+            ZombieNotice {
+                pid: p.pid,
+                name: p.name.clone(),
+                parent_pid: p.ppid,
+                parent_name,
+                suggested_action,
+            }
+        })
+        .collect();
+    notices.sort_by(|a, b| a.pid.cmp(&b.pid).then_with(|| a.name.cmp(&b.name)));
+    notices
+}
+
+fn parent_display_name(
+    ppid: u32,
+    by_pid: &HashMap<u32, &ProcessInfo>,
+    init: InitProcess,
+) -> String {
+    if let Some(parent) = by_pid.get(&ppid) {
+        return parent.name.clone();
+    }
+    match ppid {
+        0 => "kernel".into(),
+        1 => match init {
+            InitProcess::Launchd => "launchd".into(),
+            InitProcess::Reaper => "init".into(),
+        },
+        _ => "unknown".into(),
+    }
+}
+
 pub fn summarize(candidates: &[CleanCandidate]) -> CleanSummary {
     let mut summary = CleanSummary::default();
     for c in candidates {
@@ -271,7 +340,6 @@ pub fn score_candidate(c: &CleanCandidate) -> u32 {
     let mut score = 0;
     for reason in &c.reasons {
         score += match reason.as_str() {
-            "zombie" => 100,
             "orphan-parent" => 80,
             "orphan-parent-defunct" => 80,
             // Under the medium cutoff (30) so this tag alone stays low confidence.
@@ -488,9 +556,6 @@ fn collect_reasons(
         .chain(listen_ports.iter())
         .any(|port| is_dev_port(*port));
 
-    if p.is_zombie {
-        reasons.push("zombie".into());
-    }
     if orphan_ppid {
         reasons.push("orphan-ppid".into());
     }
@@ -565,7 +630,7 @@ fn has_stronger_leftover_signal(reasons: &[String]) -> bool {
     reasons.iter().any(|r| {
         matches!(
             r.as_str(),
-            "zombie" | "orphan-parent" | "orphan-parent-defunct" | "stale-server" | "idle-listener"
+            "orphan-parent" | "orphan-parent-defunct" | "stale-server" | "idle-listener"
         )
     })
 }
@@ -611,9 +676,6 @@ fn command_matches_dev_server(p: &ProcessInfo) -> bool {
 }
 
 fn is_candidate(reasons: &[String]) -> bool {
-    if reasons.iter().any(|r| r == "zombie") {
-        return true;
-    }
     if reasons.iter().any(|r| {
         matches!(
             r.as_str(),

@@ -91,8 +91,19 @@ pub struct CleanOrbstackReclaimJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct CleanZombieJson {
+    pub pid: u32,
+    pub name: String,
+    pub parent_pid: u32,
+    pub parent_name: String,
+    pub suggested_action: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct CleanJson {
     pub candidates: Vec<CleanCandidateJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zombie_notices: Vec<CleanZombieJson>,
     pub summary: CleanSummaryJson,
     pub orbstack_reclaim: Option<CleanOrbstackReclaimJson>,
     pub disk_reclaimable_bytes: Option<u64>,

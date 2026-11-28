@@ -1,6 +1,6 @@
 use sweeper::clean::{
-    apply_excludes, confidence_level, propose_leftovers, propose_leftovers_for, CleanCandidate,
-    InitProcess, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
+    apply_excludes, confidence_level, propose_leftovers, propose_leftovers_for, zombie_notices,
+    zombie_notices_for, CleanCandidate, InitProcess, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
 };
 use sweeper::commands::clean::format_candidate_block;
 use sweeper::ProcessInfo;
@@ -310,6 +310,20 @@ fn proposes_orphan_when_parent_shell_is_zombie() {
     let out = propose_leftovers(&procs, &listening);
     assert_eq!(out.len(), 1);
     assert!(out[0].reasons.iter().any(|r| r == "orphan-parent-defunct"));
+    assert!(out.iter().all(|c| !c.process.is_zombie));
+
+    let notices = zombie_notices(&procs);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].pid, 50);
+    assert_eq!(notices[0].name, "bash");
+    assert_eq!(notices[0].parent_pid, 1);
+    assert!(notices[0]
+        .suggested_action
+        .contains(&notices[0].parent_name));
+    assert!(notices[0].listing_line().contains("bash pid 50"));
+    assert!(notices[0]
+        .listing_line()
+        .contains(&format!("parent {} (pid 1)", notices[0].parent_name)));
 }
 
 #[test]
@@ -349,6 +363,78 @@ fn proposals_sorted_high_before_medium() {
     assert_eq!(out.len(), 2);
     assert_eq!(out[0].process.pid, 100);
     assert_eq!(out[1].process.pid, 200);
+}
+
+#[test]
+fn zombie_is_listed_with_parent_and_not_a_kill_target() {
+    let procs = vec![
+        proc(
+            42,
+            1,
+            "vite",
+            0.0,
+            3600,
+            vec![],
+            Some("node_modules/.bin/vite dev"),
+        ),
+        zombie(900, 42, "node", 30),
+        proc(100, 7, "bun", 0.0, STALE_SERVER_SECS, vec![3000], None),
+    ];
+    let listening = vec![(3000, 100)];
+    let out = propose_leftovers(&procs, &listening);
+    assert!(out.iter().all(|c| c.process.pid != 900));
+    assert!(out.iter().all(|c| !c.process.is_zombie));
+    assert!(out.iter().any(|c| c.process.pid == 100));
+
+    let notices = zombie_notices(&procs);
+    assert_eq!(notices.len(), 1);
+    let z = &notices[0];
+    assert_eq!(z.pid, 900);
+    assert_eq!(z.name, "node");
+    assert_eq!(z.parent_pid, 42);
+    assert_eq!(z.parent_name, "vite");
+    assert!(z.suggested_action.contains("vite"));
+    assert!(z.suggested_action.contains("42"));
+    assert_eq!(z.listing_line(), "node pid 900 parent vite (pid 42)");
+}
+
+#[test]
+fn zombie_stale_listener_is_not_a_kill_target() {
+    let mut z = zombie(901, 42, "node", STALE_SERVER_SECS);
+    z.ports = vec![3000];
+    let procs = vec![proc(42, 1, "zsh", 0.0, 3600, vec![], None), z];
+    let out = propose_leftovers(&procs, &[(3000, 901)]);
+    assert!(out.iter().all(|c| c.process.pid != 901));
+    let notices = zombie_notices(&procs);
+    assert_eq!(notices[0].parent_name, "zsh");
+    assert!(notices[0].suggested_action.contains("zsh"));
+}
+
+#[test]
+fn missing_zombie_parent_is_named_for_the_init_process() {
+    let procs = vec![zombie(77, 1, "node", 10)];
+    let launchd = zombie_notices_for(&procs, InitProcess::Launchd);
+    assert_eq!(launchd[0].parent_pid, 1);
+    assert_eq!(launchd[0].parent_name, "launchd");
+    assert!(launchd[0].suggested_action.contains("launchd"));
+    assert!(launchd[0].listing_line().contains("parent launchd (pid 1)"));
+
+    let reaper = zombie_notices_for(&procs, InitProcess::Reaper);
+    assert_eq!(reaper[0].parent_name, "init");
+    assert!(reaper[0].suggested_action.contains("init"));
+    assert!(reaper[0].listing_line().contains("parent init (pid 1)"));
+}
+
+#[test]
+fn protected_zombie_is_not_listed_or_proposed() {
+    let name = if cfg!(target_os = "linux") {
+        "systemd"
+    } else {
+        "launchd"
+    };
+    let procs = vec![zombie(9, 1, name, 10)];
+    assert!(zombie_notices(&procs).is_empty());
+    assert!(propose_leftovers(&procs, &[]).is_empty());
 }
 
 #[test]
