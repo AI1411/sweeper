@@ -110,8 +110,8 @@ pub fn list_processes() -> Vec<ProcessInfo> {
 
 /// List processes with CPU usage sampled across two refreshes.
 ///
-/// The refreshes are at least [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`] apart,
-/// which is the shortest gap sysinfo can turn into a usage percentage.
+/// The measured refreshes are at least [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`]
+/// apart, which is the shortest gap sysinfo can turn into a usage percentage.
 pub fn list_processes_with_cpu() -> Vec<ProcessInfo> {
     sorted_process_list(&sample_system(true))
 }
@@ -120,12 +120,25 @@ fn sample_system(measure_cpu: bool) -> System {
     sample_system_with(measure_cpu, std::thread::sleep)
 }
 
+/// Gap between the CPU baseline and the sample that reads it.
+///
+/// sysinfo ignores a gap that is not strictly longer than
+/// [`sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`].
+fn cpu_sample_interval() -> std::time::Duration {
+    sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(1)
+}
+
 fn sample_system_with(measure_cpu: bool, pause: impl FnOnce(std::time::Duration)) -> System {
     let mut sys = System::new();
     let kind = ProcessRefreshKind::everything();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     if measure_cpu {
-        pause(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        // macOS creates the process entry on the first refresh and only stores
+        // CPU times on the next one, so a percentage needs one more refresh
+        // after the baseline. Linux already stored that baseline above.
+        #[cfg(target_os = "macos")]
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        pause(cpu_sample_interval());
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     }
     sys
@@ -668,7 +681,7 @@ mod tests {
     fn cpu_sampling_waits_at_least_the_minimum_interval() {
         let mut waits = Vec::new();
         let _ = sample_system_with(true, |delay| waits.push(delay));
-        assert_eq!(waits, vec![sysinfo::MINIMUM_CPU_UPDATE_INTERVAL]);
+        assert_eq!(waits, vec![cpu_sample_interval()]);
     }
 
     fn fixture_proc(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
