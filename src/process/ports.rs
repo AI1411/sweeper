@@ -49,12 +49,22 @@ pub fn parse_lsof_listen_line(line: &str) -> Option<(u32, u16)> {
     Some((pid, port))
 }
 
+/// `lsof` exits 1 with empty stdout when no file matches.
+fn lsof_exit_means_no_matches(status_code: Option<i32>, stdout_empty: bool) -> bool {
+    stdout_empty && status_code == Some(1)
+}
+
 fn listening_ports_lsof() -> Result<Vec<(u16, u32)>> {
     let output = Command::new("lsof")
         .args(["-nP", "-iTCP", "-sTCP:LISTEN"])
         .output()
         .map_err(|e| SweeperError::Lsof(e.to_string()))?;
     if !output.status.success() && output.stdout.is_empty() {
+        // A machine with no TCP listeners must stay `Ok([])`. That is what the
+        // native scan returned before an empty result fell back to lsof.
+        if lsof_exit_means_no_matches(output.status.code(), true) {
+            return Ok(Vec::new());
+        }
         return Err(SweeperError::Lsof(format!(
             "exit {}",
             output.status.code().unwrap_or(-1)
@@ -240,6 +250,14 @@ mod cache_tests {
         )
         .expect("lsof pairs");
         assert_eq!(selected, vec![(9, 9)]);
+    }
+
+    #[test]
+    fn lsof_exit_one_with_empty_stdout_is_no_listeners() {
+        assert!(lsof_exit_means_no_matches(Some(1), true));
+        assert!(!lsof_exit_means_no_matches(Some(1), false));
+        assert!(!lsof_exit_means_no_matches(Some(2), true));
+        assert!(!lsof_exit_means_no_matches(None, true));
     }
 
     #[test]

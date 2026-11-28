@@ -28,8 +28,9 @@ fn list_pids() -> Result<Vec<i32>> {
         if kernel_buffer_fits(returned, buffer_bytes) {
             let count = returned as usize / std::mem::size_of::<i32>();
             let mut pids = Vec::with_capacity(count);
-            for chunk in buf[..count * 4].chunks_exact(4) {
-                let pid = i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let (chunks, _) = buf[..count * 4].as_chunks::<4>();
+            for chunk in chunks {
+                let pid = i32::from_ne_bytes(*chunk);
                 if pid > 0 {
                     pids.push(pid);
                 }
