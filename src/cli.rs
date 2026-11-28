@@ -77,7 +77,9 @@ sw :3000            find by port\n  \
 sw ports --json     machine-readable ports\n  \
 sw clean            review leftover candidates\n\n\
 After listing matches, confirm all or pick rows with 1-3, all, high, or q.\n\n\
-See docs/sw.1.md or README for full TUI keybindings."
+See docs/sw.1.md or README for full TUI keybindings.",
+    after_help = crate::exit_code::EXIT_STATUS_HELP,
+    after_long_help = crate::exit_code::EXIT_STATUS_HELP
 )]
 pub struct CliArgs {
     /// Use SIGKILL when needed / requested

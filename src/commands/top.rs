@@ -52,7 +52,7 @@ pub fn run_top(
     let choice = buf.trim();
     if choice.eq_ignore_ascii_case("q") || choice.is_empty() {
         println!("{}", style::warn("Skipped."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
 
     let pick = resolve_selection(choice, &cpu_leaders, &mem_leaders, &procs);
@@ -60,14 +60,14 @@ pub fn run_top(
         Some(p) => p,
         None => {
             println!("{}", style::warn("Invalid selection."));
-            return Ok(());
+            return crate::exit_code::no_match();
         }
     };
 
     let targets = expand_targets(&procs, p, tree);
     if targets.is_empty() {
         println!("{}", style::warn("No kill targets."));
-        return Ok(());
+        return crate::exit_code::no_match();
     }
 
     let detail = if tree && targets.len() > 1 {
@@ -77,17 +77,17 @@ pub fn run_top(
     };
     if !confirm(&kill_confirm_prompt(&p.name, &detail), assume_yes)? {
         println!("{}", style::warn("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
 
     let planned: Vec<PlannedKill> = targets.into_iter().map(PlannedKill::new).collect();
-    execute_cli(
+    let results = execute_cli(
         &planned,
         force,
         allow_other_users,
         ForcePrompt::PidStillAlive,
     )?;
-    Ok(())
+    crate::exit_code::finish_results(&results)
 }
 
 /// Drop this `sw` process so the measurement itself does not rank first.

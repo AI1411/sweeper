@@ -84,7 +84,7 @@ sw doctor       # diagnose setup
 ### Command notes
 
 - **Kill selection**: After `sw node`, `sw :3000`, or `sw clean` lists matches, answer `Kill all?` or pick rows with `1,3`, ranges (`1-3`), `all`, `high` (clean only), or `q`. Empty Enter cancels.
-- **`sw <name>`**: An empty or whitespace-only query is a usage error (exit 2). The running `sw` process and its ancestors are never selected, so the query cannot match the command that contains it.
+- **`sw <name>`**: An empty or whitespace-only query is a usage error (exit 2). The running `sw` process, its other threads, and its ancestors are never selected, so the query cannot match the command that contains it.
 - **Targets**: One process name (`sw node`) or one or more ports (`sw :3000`, `sw :3000 :3001`, `:3000-3010`). A name together with a port, or more than one name, is a usage error (exit 2). Extra targets are not dropped.
 - **`sw clean`**: `--exclude <pattern>` skips candidates whose name or PID contains the pattern (repeatable). Also honors `SWEEPER_CLEAN_EXCLUDE` (comma-separated) and the user `config.toml` (`clean.exclude`) — see platform paths above.
 - **`sw project`**: Recognizes monorepo workspaces (`pnpm-workspace.yaml`, npm `workspaces`, `turbo.json`, `nx.json`) and shows tmux/screen session labels when detected. Different git worktree paths appear as separate groups. Remote/nested tmux sessions may not resolve a session name.
@@ -123,6 +123,19 @@ sw :3000 --force
 sw --force node
 sw node --tree
 ```
+
+## Exit status
+
+```text
+Exit status:
+  0    all targets terminated
+  1    no match
+  2    usage error
+  3    at least one target still alive or skipped
+  130  cancelled
+```
+
+A name, port, or project query that matches nothing exits 1, including with `--dry-run`. A cancelled confirmation exits 130. `StillAlive`, `SkippedProtected`, `AlreadyGone`, and `PermissionDenied` exit 3. `AlreadyExited` counts as terminated. A finished listing, or `--dry-run` that found targets, exits 0. `sw doctor` exits 1 when a check fails. `sw watch` exits 1 on timeout.
 
 ## TUI
 

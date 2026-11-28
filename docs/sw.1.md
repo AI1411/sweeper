@@ -21,7 +21,7 @@ Kill and reclaim prompts are read only from a terminal. Piped input is not accep
 
 PID 0, PID 1, **sw** itself, its ancestor processes, and targets with an unknown name are skipped. A process owned by another user is skipped unless **--allow-other-users** is set. Immediately before SIGTERM and again before SIGKILL, the live process name and start time must still match the snapshot; otherwise the target is skipped and reported as **AlreadyGone**.
 
-A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself and the processes that launched it.
+A name query must contain a non-whitespace character; a blank query exits with status 2. Name search omits **sw** itself, its other threads, and the processes that launched it.
 
 Pass one process name, or one or more ports. A name together with a port, or more than one name, is a usage error (exit 2). Several ports (`sw :3000 :3001`, `sw :3000-3010`) are still accepted.
 
@@ -64,6 +64,19 @@ Allow killing processes owned by another user. Required when **sw** is run as ro
 
 **-h**, **--help**  
 Print help.
+
+## EXIT STATUS
+
+```text
+Exit status:
+  0    all targets terminated
+  1    no match
+  2    usage error
+  3    at least one target still alive or skipped
+  130  cancelled
+```
+
+A name, port, or project query that matches nothing exits 1, including with **--dry-run**. A cancelled confirmation exits 130. **StillAlive**, **SkippedProtected**, **AlreadyGone**, and **PermissionDenied** exit 3. **AlreadyExited** counts as terminated. A finished listing, or **--dry-run** that found targets, exits 0. **sw doctor** exits 1 when a check fails. **sw watch** exits 1 on timeout.
 
 ## TUI KEYS
 

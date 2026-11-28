@@ -230,15 +230,15 @@ pub fn run_kill_confirmation(
     )?;
     if chosen.is_empty() {
         println!("{}", style::warn("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
     let planned: Vec<PlannedKill> = chosen
         .iter()
         .map(|&idx| PlannedKill::new(targets[idx].clone()))
         .collect();
     let mut ui = CliKillUi::with_reader(opts.force_prompt, opts.is_terminal, reader);
-    execute_planned_kills(&planned, opts.force, opts.allow_other_users, &mut ui)?;
-    Ok(())
+    let results = execute_planned_kills(&planned, opts.force, opts.allow_other_users, &mut ui)?;
+    crate::exit_code::finish_results(&results)
 }
 
 /// Signal `planned`, then record history and report each result.
@@ -541,6 +541,74 @@ mod tests {
         let mut rest = String::new();
         input.read_to_string(&mut rest).unwrap();
         assert_eq!(rest, "y\ny\n", "piped answers must stay unread");
+    }
+
+    #[test]
+    fn declined_confirmation_is_cancelled_and_sends_no_signal() {
+        let _lock = lock_kill_hooks_for_test();
+        let _clear = ClearHooks;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&hits);
+        set_kill_hook(Some(Box::new(move |_, _, _| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Ok(KillOutcome::Terminated)
+        })));
+
+        let process = proc(42_501);
+        let mut input = std::io::Cursor::new(&b"n\n"[..]);
+        let err = run_kill_confirmation(
+            &[process],
+            "Kill this process?",
+            ParseHigh::None,
+            &KillConfirm {
+                force: false,
+                allow_other_users: false,
+                assume_yes: false,
+                is_terminal: true,
+                force_prompt: ForcePrompt::PidStillAlive,
+            },
+            &mut input,
+        )
+        .expect_err("declining the prompt must not succeed");
+        let status = err
+            .downcast_ref::<crate::exit_code::Status>()
+            .expect("cancelled status");
+        assert_eq!(status.code, crate::exit_code::CANCELLED);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn still_alive_without_force_is_not_success() {
+        let _lock = lock_kill_hooks_for_test();
+        let _clear = ClearHooks;
+        set_kill_hook(Some(Box::new(|_, _, force| {
+            if force {
+                Ok(KillOutcome::ForceKilled)
+            } else {
+                Ok(KillOutcome::StillAlive)
+            }
+        })));
+
+        let process = proc(42_502);
+        let mut input = std::io::Cursor::new(&b""[..]);
+        let err = run_kill_confirmation(
+            &[process],
+            "Kill this process?",
+            ParseHigh::None,
+            &KillConfirm {
+                force: false,
+                allow_other_users: false,
+                assume_yes: true,
+                is_terminal: false,
+                force_prompt: ForcePrompt::PidStillAlive,
+            },
+            &mut input,
+        )
+        .expect_err("StillAlive must not succeed");
+        let status = err
+            .downcast_ref::<crate::exit_code::Status>()
+            .expect("incomplete status");
+        assert_eq!(status.code, crate::exit_code::INCOMPLETE);
     }
 
     #[test]

@@ -146,7 +146,7 @@ pub fn run_ports(
         if unused.len() == ports.len() {
             println!("{}", style::warn("No listening processes found."));
         }
-        return Ok(());
+        return crate::exit_code::no_match();
     }
 
     println!("{}", format_process_header());
@@ -172,7 +172,7 @@ pub fn run_ports(
     let chosen = confirm_or_pick(targets.len(), &label, ParseHigh::None, assume_yes)?;
     if chosen.is_empty() {
         println!("{}", style::warn("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
     let root_pids: Vec<u32> = chosen.iter().map(|&i| targets[i].pid).collect();
     let kill_pids = if tree {
@@ -185,6 +185,6 @@ pub fn run_ports(
         .iter()
         .map(|&pid| PlannedKill::new(process_for_port_kill(pid, &procs, &targets)))
         .collect();
-    execute_cli(&planned, force, allow_other_users, ForcePrompt::Short)?;
-    Ok(())
+    let results = execute_cli(&planned, force, allow_other_users, ForcePrompt::Short)?;
+    crate::exit_code::finish_results(&results)
 }

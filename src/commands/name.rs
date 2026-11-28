@@ -23,7 +23,7 @@ pub fn run_name(
             "{}",
             style::warn(format!("No processes matching '{}'", sanitize_cli(query)))
         );
-        return Ok(());
+        return crate::exit_code::no_match();
     }
     let listen = crate::process::ports::listening_ports().unwrap_or_default();
     crate::process::ports::merge_ports(&mut matches, &listen);

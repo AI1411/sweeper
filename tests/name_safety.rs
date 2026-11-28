@@ -92,10 +92,18 @@ fn name_search_does_not_list_self_or_ancestors() {
     let output = child.wait_with_output().expect("wait sw");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "name search failed\nstdout={stdout}\nstderr={stderr}"
-    );
+    if stdout.contains("No processes matching") {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "a name with no match exits 1\nstdout={stdout}\nstderr={stderr}"
+        );
+    } else {
+        assert!(
+            output.status.success(),
+            "name search failed\nstdout={stdout}\nstderr={stderr}"
+        );
+    }
     let listed = listed_pids(&stdout);
     let mut banned = ancestor_chain(std::process::id());
     banned.insert(sw_pid);

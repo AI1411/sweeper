@@ -5,6 +5,7 @@ pub mod commands;
 pub mod config;
 pub mod disk;
 pub mod error;
+pub mod exit_code;
 pub mod external;
 pub mod history;
 pub mod json_output;

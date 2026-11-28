@@ -92,7 +92,7 @@ pub fn run_memory_reclaim(dry_run: bool, json: bool, assume_yes: bool) -> anyhow
             assume_yes,
         )? {
             println!("{}", style::dim("Cancelled."));
-            return Ok(());
+            return crate::exit_code::cancelled();
         }
         let backend = LiveReclaimBackend;
         let (_, result) = execute_reclaim(&backend, false)?;
@@ -120,7 +120,7 @@ pub fn run_memory_reclaim(dry_run: bool, json: bool, assume_yes: bool) -> anyhow
         assume_yes,
     )? {
         println!("{}", style::dim("Cancelled."));
-        return Ok(());
+        return crate::exit_code::cancelled();
     }
     let backend = LiveReclaimBackend;
     let (_, result) = execute_reclaim(&backend, false)?;
