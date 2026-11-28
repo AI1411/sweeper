@@ -1,4 +1,4 @@
-use crate::history::{append_entry, entry_for_process, KillSignal};
+use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::{list_processes_with_cpu, select_name_matches_from};
 use crate::process::plan::{plan_kills, print_dry_run};
@@ -121,7 +121,7 @@ fn kill_one(p: &ProcessInfo, force: bool, allow_other_users: bool) -> anyhow::Re
     } else {
         KillSignal::Term
     };
-    let _ = append_entry(entry_for_process(
+    record_history(entry_for_process(
         p.pid,
         &p.name,
         p.ports.clone(),

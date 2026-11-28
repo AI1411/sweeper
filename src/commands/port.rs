@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::history::{append_entry, entry_for_process, KillSignal};
+use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pid, KillOptions, KillOutcome};
 use crate::process::list::list_processes_with_cpu;
 use crate::process::plan::{plan_kills, print_dry_run};
@@ -192,7 +192,7 @@ pub fn run_ports(
             KillSignal::Term
         };
         let info = procs.iter().find(|p| p.pid == pid);
-        let _ = append_entry(entry_for_process(
+        record_history(entry_for_process(
             pid,
             name,
             ports_rec.clone(),

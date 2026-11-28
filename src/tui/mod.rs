@@ -20,7 +20,7 @@ use ratatui::backend::Backend;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
 
-use crate::history::{append_entry, entry_for_process, KillSignal};
+use crate::history::{entry_for_process, record_history, KillSignal};
 use crate::process::kill::{kill_pids_batch, KillOptions, KillOutcome};
 use crate::process::list::ProcessSnapshot;
 use crate::process::ports::listening_ports_cached;
@@ -482,7 +482,7 @@ fn kill_selection(app: &mut App, force: bool, tree: bool) {
         } else {
             KillSignal::Term
         };
-        let _ = append_entry(entry_for_process(
+        record_history(entry_for_process(
             pid,
             &name,
             ports.clone(),
