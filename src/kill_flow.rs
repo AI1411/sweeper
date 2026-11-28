@@ -141,7 +141,7 @@ pub fn format_tui_kill_status(tree: bool, results: &[KillResult]) -> String {
     let kind = if tree { "tree " } else { "" };
     let freed = crate::report::freed_bytes_from_results(results);
     let released = crate::report::released_ports(results);
-    let mb = freed as f64 / (1024.0 * 1024.0);
+    let freed_label = crate::memory::format_estimate(freed);
     let ports_hint = if released.is_empty() {
         String::new()
     } else {
@@ -167,7 +167,7 @@ pub fn format_tui_kill_status(tree: bool, results: &[KillResult]) -> String {
         format!("; skipped {}", skipped.join(", "))
     };
     format!(
-        "Killed {killed} {kind}process(es); ~{mb:.0} MB freed (estimate){ports_hint}{skip_hint}"
+        "Killed {killed} {kind}process(es); {freed_label} freed (estimate){ports_hint}{skip_hint}"
     )
 }
 
@@ -647,5 +647,30 @@ mod tests {
             status,
             "Killed 1 process(es); ~1 MB freed (estimate); ports :3000; skipped SkippedProtected (protected name), AlreadyGone, PermissionDenied"
         );
+    }
+
+    #[test]
+    fn tui_status_picks_memory_unit_by_size() {
+        let small = format_tui_kill_status(
+            false,
+            &[KillResult::new(
+                19 * 1024 * 1024,
+                vec![],
+                KillOutcome::Terminated,
+            )],
+        );
+        assert!(small.contains("~19 MB"), "{small}");
+        assert!(!small.contains("GB"), "{small}");
+
+        let large = format_tui_kill_status(
+            false,
+            &[KillResult::new(
+                2 * 1024 * 1024 * 1024,
+                vec![],
+                KillOutcome::Terminated,
+            )],
+        );
+        assert!(large.contains("~2.0 GB"), "{large}");
+        assert!(!large.contains("2048"), "{large}");
     }
 }

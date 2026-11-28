@@ -549,12 +549,12 @@ impl App {
         let age = crate::clean::format_age(p.run_time_secs);
         vec![
             format!(
-                "{} pid {}  ppid {}  CPU {:.1}%  MEM {:.0} MB  Port {}  Started {}",
+                "{} pid {}  ppid {}  CPU {:.1}%  MEM {}  Port {}  Started {}",
                 p.name,
                 p.pid,
                 p.ppid,
                 p.cpu,
-                p.memory_mb(),
+                format_bytes(p.memory_bytes),
                 ports,
                 age
             ),

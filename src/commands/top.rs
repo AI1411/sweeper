@@ -1,4 +1,5 @@
 use crate::kill_flow::{execute_cli, ForcePrompt, PlannedKill};
+use crate::memory::format_bytes;
 use crate::process::list::list_processes_with_cpu;
 use crate::process::tree::collect_tree_pids;
 use crate::process::ProcessInfo;
@@ -165,7 +166,7 @@ fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
             style::dim(label),
             style::process_name(sanitize_cli(&p.name)),
             style::pid(p.pid),
-            style::mem(format!("{:.0} MB", p.memory_mb()))
+            style::mem(format_bytes(p.memory_bytes))
         )
     } else {
         format!(
@@ -174,7 +175,7 @@ fn format_leader(rank: usize, p: &ProcessInfo, memory_list: bool) -> String {
             style::process_name(sanitize_cli(&p.name)),
             style::pid(p.pid),
             style::cpu(p.cpu),
-            style::mem(format!("{:.0} MB", p.memory_mb()))
+            style::mem(format_bytes(p.memory_bytes))
         )
     }
 }
@@ -227,6 +228,17 @@ mod tests {
             !mem_line.contains('%'),
             "memory section keeps its existing columns: {mem_line}"
         );
+        assert!(mem_line.contains("16 MB"), "{mem_line}");
+    }
+
+    #[test]
+    fn leader_memory_picks_unit_by_size() {
+        std::env::set_var("NO_COLOR", "1");
+        let small = format_leader(1, &proc(1, 1.0, 19 * 1024 * 1024), true);
+        let large = format_leader(1, &proc(2, 1.0, 2 * 1024 * 1024 * 1024), true);
+        assert!(small.contains("19 MB"), "{small}");
+        assert!(!small.contains("GB"), "{small}");
+        assert!(large.contains("2.0 GB"), "{large}");
     }
 
     #[test]

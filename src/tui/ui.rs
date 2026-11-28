@@ -8,6 +8,7 @@ use ratatui::{
 
 use super::app::{App, ViewMode};
 use crate::clean::{confidence_level, format_age, format_reasons_display};
+use crate::memory::format_bytes;
 use crate::project::summarize_group;
 
 const ACCENT: Color = Color::Cyan;
@@ -203,7 +204,6 @@ fn draw_project_table(frame: &mut Frame, app: &mut App, area: Rect) {
                     .collect::<Vec<_>>()
                     .join(",")
             };
-            let mem_mb = s.memory_bytes as f64 / (1024.0 * 1024.0);
             let session = g.session_label.as_deref().unwrap_or("-");
             let branch = g.git_branch.as_deref().unwrap_or("-");
             Row::new(vec![
@@ -212,7 +212,7 @@ fn draw_project_table(frame: &mut Frame, app: &mut App, area: Rect) {
                 Cell::from(session).style(Style::default().fg(MUTED)),
                 Cell::from(branch).style(Style::default().fg(MUTED)),
                 Cell::from(s.process_count.to_string()),
-                Cell::from(format!("{mem_mb:.0} MB")).style(Style::default().fg(MEM)),
+                Cell::from(format_bytes(s.memory_bytes)).style(Style::default().fg(MEM)),
                 Cell::from(ports).style(Style::default().fg(PORT)),
             ])
         })
@@ -381,7 +381,7 @@ fn process_row<'a>(p: &crate::process::ProcessInfo, app: &App, prefix: &str) -> 
         Cell::from(name).style(Style::default().add_modifier(Modifier::BOLD)),
         Cell::from(ports).style(Style::default().fg(PORT)),
         Cell::from(format!("{:.1}%", p.cpu)).style(cpu_style),
-        Cell::from(format!("{:.0} MB", p.memory_mb())).style(Style::default().fg(MEM)),
+        Cell::from(format_bytes(p.memory_bytes)).style(Style::default().fg(MEM)),
     ]);
     if app.selected.contains(&p.pid) {
         row.style(Style::default().fg(Color::LightCyan))

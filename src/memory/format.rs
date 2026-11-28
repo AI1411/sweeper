@@ -56,6 +56,25 @@ mod tests {
     }
 
     #[test]
+    fn small_total_uses_megabytes_not_decimal_gigabytes() {
+        let about_19_mb = 19 * 1024 * 1024;
+        assert_eq!(format_bytes(about_19_mb), "19 MB");
+        assert!(about_19_mb as f64 / 1e9 < 0.05);
+    }
+
+    #[test]
+    fn gigabytes_use_binary_base() {
+        assert_eq!(format_bytes(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(format_bytes(1_000_000_000), "953 MB");
+    }
+
+    #[test]
+    fn formats_smaller_units() {
+        assert_eq!(format_bytes(512 * 1024), "512 KB");
+        assert_eq!(format_bytes(0), "0 B");
+    }
+
+    #[test]
     fn parses_docker_units() {
         assert_eq!(parse_docker_bytes("1.2GiB"), Some(1_288_490_188));
         assert_eq!(parse_docker_bytes("420MiB"), Some(440_401_920));

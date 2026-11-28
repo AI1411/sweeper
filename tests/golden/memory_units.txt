@@ -1,0 +1,14 @@
+19 MB
+953 MB
+1.0 GB
+1.1 GB
+17.1 GB
+512 KB
+0 B
+
+Terminated 1 process(es) (from last snapshot)
+Estimated memory freed: 19 MB
+✓ 1 candidate process
+Estimated memory reclaim: 19 MB
+  1. 48291   node          :3000         -               0.2%  19 MB
+  2. 48291   node          :3000         -               0.2%  2.0 GB

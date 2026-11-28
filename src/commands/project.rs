@@ -1,4 +1,5 @@
 use crate::json_output::{emit_json, ProjectJson};
+use crate::memory::format_bytes;
 use crate::process::list::list_processes;
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::ports::{listening_ports, merge_ports};
@@ -125,11 +126,8 @@ fn kill_named(
     }
     let total: u64 = g.processes.iter().map(|p| p.memory_bytes).sum();
     println!(
-        "\n{} {}  {} {}",
-        style::dim("Total:"),
-        style::process_name(format!("{} processes", g.processes.len())),
-        style::dim("memory"),
-        style::mem(format!("{:.1} GB", total as f64 / 1e9))
+        "\n{}",
+        format_project_memory_total(g.processes.len(), total)
     );
     if dry_run {
         let roots: Vec<u32> = g.processes.iter().map(|p| p.pid).collect();
@@ -192,7 +190,7 @@ fn format_project_list_line(g: &ProjectGroup) -> String {
         style::process_name(format!("{name:<24}")),
         style::dim(path),
         style::dim(format!("{} procs", g.processes.len())),
-        style::mem(format!("{:.0} MB", mem as f64 / (1024.0 * 1024.0))),
+        style::mem(format_bytes(mem)),
         style::port(port_str),
         style::dim(session),
         style::dim(branch),
@@ -226,7 +224,17 @@ fn format_project_process(p: &crate::process::ProcessInfo) -> String {
         style::pid(format!("{:>6}", p.pid)),
         style::process_name(format!("{name:<16}")),
         style::port(format!("{ports:<12}")),
-        style::mem(format!("{:.0} MB", p.memory_mb()))
+        style::mem(format_bytes(p.memory_bytes))
+    )
+}
+
+fn format_project_memory_total(process_count: usize, total: u64) -> String {
+    format!(
+        "{} {}  {} {}",
+        style::dim("Total:"),
+        style::process_name(format!("{process_count} processes")),
+        style::dim("memory"),
+        style::mem(format_bytes(total))
     )
 }
 
@@ -268,5 +276,46 @@ mod tests {
         assert!(line.contains("compose:?[2J"), "{line:?}");
         assert!(line.contains("script:pnpm dev"), "{line:?}");
         assert_eq!(prompt, "Kill all processes in project '?[2J'?");
+    }
+
+    fn proc(bytes: u64) -> crate::process::ProcessInfo {
+        crate::process::ProcessInfo {
+            pid: 4812,
+            ppid: 1,
+            name: "node".into(),
+            cpu: 1.0,
+            memory_bytes: bytes,
+            ports: vec![3000],
+            argv: Vec::new(),
+            command: None,
+            cwd: None,
+            run_time_secs: 0,
+            start_time: 0,
+            is_zombie: false,
+        }
+    }
+
+    #[test]
+    fn project_memory_picks_unit_by_size() {
+        std::env::set_var("NO_COLOR", "1");
+        let mut small = group();
+        small.processes = vec![proc(19 * 1024 * 1024)];
+        let list = format_project_list_line(&small);
+        let row = format_project_process(&small.processes[0]);
+        let total = format_project_memory_total(small.processes.len(), 19 * 1024 * 1024);
+        assert!(list.contains("19 MB"), "{list}");
+        assert!(!list.contains("GB"), "{list}");
+        assert!(row.contains("19 MB"), "{row}");
+        assert!(total.contains("19 MB"), "{total}");
+        assert!(!total.contains("0.0 GB"), "{total}");
+
+        let mut large = group();
+        large.processes = vec![proc(2 * 1024 * 1024 * 1024)];
+        let list = format_project_list_line(&large);
+        let total = format_project_memory_total(1, 2 * 1024 * 1024 * 1024);
+        assert!(list.contains("2.0 GB"), "{list}");
+        assert!(!list.contains("2048"), "{list}");
+        assert!(total.contains("2.0 GB"), "{total}");
+        assert!(!total.contains("2.1 GB"), "{total}");
     }
 }

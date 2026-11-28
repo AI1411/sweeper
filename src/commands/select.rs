@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::commands::confirm::confirm_read;
+use crate::memory::format_bytes;
 use crate::process::list::{name_match_reason, NameMatchReason};
 use crate::process::ProcessInfo;
 use crate::sanitize::sanitize_cli;
@@ -158,7 +159,7 @@ pub fn format_process_row(n: usize, p: &ProcessInfo) -> String {
         style::port(pad_trunc(&ports, 12)),
         style::dim(pad_trunc(&project, 14)),
         style::cpu(p.cpu),
-        style::mem(format!("{:.0} MB", p.memory_mb()))
+        style::mem(format_bytes(p.memory_bytes))
     )
 }
 

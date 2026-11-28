@@ -1,3 +1,4 @@
+use crate::memory::format_bytes;
 use crate::process::list::{list_processes_with_cpu, select_name_matches_from};
 use crate::process::plan::{plan_kills, print_dry_run};
 use crate::process::tree::collect_tree_pids;
@@ -42,11 +43,7 @@ pub fn run_name(
     );
     print_name_match_table(query, &targets);
     let total: u64 = targets.iter().map(|p| p.memory_bytes).sum();
-    println!(
-        "\n{} {}",
-        style::dim("Total memory:"),
-        style::mem(format!("{:.1} GB", total as f64 / 1e9))
-    );
+    println!("\n{}", format_total_memory_line(total));
 
     if dry_run {
         let roots: Vec<u32> = targets.iter().map(|p| p.pid).collect();
@@ -79,6 +76,14 @@ pub fn run_name(
     )
 }
 
+fn format_total_memory_line(total: u64) -> String {
+    format!(
+        "{} {}",
+        style::dim("Total memory:"),
+        style::mem(format_bytes(total))
+    )
+}
+
 fn expand_targets(all: &[ProcessInfo], matches: &[ProcessInfo], tree: bool) -> Vec<ProcessInfo> {
     if !tree {
         return matches.to_vec();
@@ -93,4 +98,26 @@ fn expand_targets(all: &[ProcessInfo], matches: &[ProcessInfo], tree: bool) -> V
                 .or_else(|| matches.iter().find(|p| p.pid == *pid).cloned())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_total_memory_line;
+
+    #[test]
+    fn small_total_memory_is_megabytes() {
+        std::env::set_var("NO_COLOR", "1");
+        let line = format_total_memory_line(19 * 1024 * 1024);
+        assert!(line.contains("Total memory:"), "{line}");
+        assert!(line.contains("19 MB"), "{line}");
+        assert!(!line.contains("GB"), "{line}");
+    }
+
+    #[test]
+    fn large_total_memory_uses_binary_gigabytes() {
+        std::env::set_var("NO_COLOR", "1");
+        let line = format_total_memory_line(2 * 1024 * 1024 * 1024);
+        assert!(line.contains("2.0 GB"), "{line}");
+        assert!(!line.contains("2.1 GB"), "{line}");
+    }
 }
