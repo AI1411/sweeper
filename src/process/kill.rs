@@ -476,7 +476,7 @@ fn target_alive(pid: u32, verify: bool) -> bool {
 
 fn read_live_process(pid: u32) -> Option<ProcessIdentity> {
     i32::try_from(pid).ok().filter(|raw| *raw > 0)?;
-    let mut system = System::new();
+    let mut system = System::new().ok()?;
     let spid = sysinfo::Pid::from_u32(pid);
     system.refresh_processes(ProcessesToUpdate::Some(&[spid]), true);
     let proc_ = system.process(spid)?;

@@ -4,6 +4,7 @@ All notable changes to Sweeper are documented in this file.
 
 ## Unreleased
 
+- Upgrade `sysinfo` from 0.33.1 to 0.40.4. `System::new` and `System::new_all` now return `Result`. CPU sampling records a baseline refresh before the interval, because the first cycle stays at 0%. Process refresh keeps the `multithread` feature, which is no longer a default.
 - Upgrade `ratatui` from 0.29.0 to 0.30.2. The TUI still uses the crossterm backend, and the upgrade drops the leftover `crossterm` 0.28.1 copy. Draw errors are wrapped because `Backend::Error` is no longer `Send` and `Sync`.
 - Upgrade the direct `crossterm` dependency from 0.28.1 to 0.29.0. Raw mode, alternate screen, and key events use the same calls.
 - Upgrade `nix` from 0.29.0 to 0.32.0. Signal, flock, and process calls keep the same `nix` wrappers; `pipe` now returns owned file descriptors.
