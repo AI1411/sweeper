@@ -1,6 +1,8 @@
 use sweeper::clean::{
-    apply_excludes, propose_leftovers, CleanCandidate, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
+    apply_excludes, confidence_level, propose_leftovers, propose_leftovers_for, CleanCandidate,
+    InitProcess, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
 };
+use sweeper::commands::clean::format_candidate_block;
 use sweeper::ProcessInfo;
 
 fn proc(
@@ -64,12 +66,13 @@ fn proposes_stale_dev_server_on_listen_port() {
 }
 
 #[test]
-fn proposes_orphan_dev_process() {
+fn reaper_ppid1_name_hint_is_low_confidence() {
     let procs = vec![proc(200, 1, "vite", 0.0, 60, vec![], None)];
-    let out = propose_leftovers(&procs, &[]);
+    let out = propose_leftovers_for(&procs, &[], InitProcess::Reaper, &|_| false);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].process.name, "vite");
     assert!(out[0].reasons.iter().any(|r| r == "orphan-ppid"));
+    assert_eq!(confidence_level(&out[0]), "low");
 }
 
 #[test]
@@ -111,16 +114,17 @@ fn skips_non_dev_even_if_listening() {
 
 #[test]
 fn matches_dev_name_case_insensitively() {
-    let procs = vec![proc(600, 1, "Node", 0.0, 60, vec![], None)];
+    let procs = vec![proc(600, 9999, "Node", 0.0, 60, vec![], None)];
     let out = propose_leftovers(&procs, &[]);
     assert_eq!(out.len(), 1);
+    assert!(out[0].reasons.iter().any(|r| r == "name:node"));
 }
 
 #[test]
 fn detects_vite_from_command_line() {
     let procs = vec![proc(
         700,
-        1,
+        9999,
         "node",
         0.0,
         60,
@@ -199,7 +203,7 @@ fn exclude_filters_by_command() {
 fn detects_uvicorn_from_command_line() {
     let procs = vec![proc(
         900,
-        1,
+        9999,
         "python",
         0.0,
         60,
@@ -216,7 +220,7 @@ fn detects_uvicorn_from_command_line() {
 fn detects_fastapi_from_command_line() {
     let procs = vec![proc(
         901,
-        1,
+        9999,
         "python",
         0.0,
         60,
@@ -231,18 +235,18 @@ fn detects_fastapi_from_command_line() {
 
 #[test]
 fn detects_pnpm_from_command_line() {
-    let procs = vec![proc(902, 1, "node", 0.0, 60, vec![], Some("pnpm dev"))];
+    let procs = vec![proc(902, 9999, "node", 0.0, 60, vec![], Some("pnpm dev"))];
     let out = propose_leftovers(&procs, &[]);
     assert_eq!(out.len(), 1);
     assert!(out[0].reasons.iter().any(|r| r == "stack:pnpm"));
-    assert!(out[0].reasons.iter().any(|r| r == "orphan-ppid"));
+    assert!(out[0].reasons.iter().any(|r| r == "orphan-parent"));
 }
 
 #[test]
 fn detects_astro_from_command_line() {
     let procs = vec![proc(
         903,
-        1,
+        9999,
         "node",
         0.0,
         60,
@@ -259,7 +263,7 @@ fn detects_astro_from_command_line() {
 fn detects_eslint_server_from_command_line() {
     let procs = vec![proc(
         904,
-        1,
+        9999,
         "node",
         0.0,
         60,
@@ -356,4 +360,184 @@ fn skips_postgres_and_redis_without_stale_signals() {
     let listening = vec![(5432, 905), (6379, 906)];
     let out = propose_leftovers(&procs, &listening);
     assert!(out.is_empty());
+}
+
+fn with_cwd(mut info: ProcessInfo, cwd: &str) -> ProcessInfo {
+    info.cwd = Some(cwd.to_string());
+    info
+}
+
+fn launchd(procs: &[ProcessInfo], listening: &[(u16, u32)], has_tty: bool) -> Vec<CleanCandidate> {
+    propose_leftovers_for(procs, listening, InitProcess::Launchd, &move |_| has_tty)
+}
+
+#[test]
+fn host_init_process_matches_target_os() {
+    if cfg!(target_os = "macos") {
+        assert_eq!(sweeper::clean::host_init_process(), InitProcess::Launchd);
+    } else {
+        assert_eq!(sweeper::clean::host_init_process(), InitProcess::Reaper);
+    }
+}
+
+#[test]
+fn launchd_ppid1_name_hint_alone_is_not_a_leftover() {
+    let procs = vec![proc(7701, 1, "chrome", 0.2, 86_400, vec![], None)];
+    let out = launchd(&procs, &[], false);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn launchd_detached_project_cwd_is_orphan_at_low_confidence() {
+    let procs = vec![with_cwd(
+        proc(7703, 1, "node", 0.0, 3600, vec![], None),
+        "/Users/dev/my-app",
+    )];
+    let detached = launchd(&procs, &[], false);
+    assert_eq!(detached.len(), 1);
+    assert!(detached[0].reasons.iter().any(|r| r == "orphan-ppid"));
+    assert_eq!(confidence_level(&detached[0]), "low");
+
+    let attached = launchd(&procs, &[], true);
+    assert!(
+        attached.is_empty(),
+        "a controlling TTY means PPID 1 is not an orphan signal"
+    );
+}
+
+#[test]
+fn launchd_flags_dev_command_after_shell_exit() {
+    let procs = vec![proc(7702, 1, "node", 0.0, 3600, vec![], Some("pnpm dev"))];
+    let detached = launchd(&procs, &[], false);
+    assert_eq!(detached.len(), 1);
+    assert!(detached[0].reasons.iter().any(|r| r == "stack:pnpm"));
+    assert!(detached[0].reasons.iter().any(|r| r == "orphan-ppid"));
+    assert_eq!(confidence_level(&detached[0]), "low");
+
+    let attached = launchd(&procs, &[], true);
+    assert!(attached.is_empty());
+}
+
+#[test]
+fn app_bundle_excluded_without_another_signal() {
+    let procs = vec![with_cwd(
+        proc(
+            501,
+            1,
+            "Google Chrome",
+            1.2,
+            86_400,
+            vec![],
+            Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ),
+        "/",
+    )];
+    for init in [InitProcess::Launchd, InitProcess::Reaper] {
+        let out = propose_leftovers_for(&procs, &[], init, &|_| false);
+        assert!(
+            out.is_empty(),
+            "{init:?} must not propose an .app executable on PPID 1 alone"
+        );
+    }
+}
+
+#[test]
+fn app_bundle_stale_listener_is_still_proposed() {
+    let procs = vec![with_cwd(
+        proc(
+            7704,
+            1,
+            "node",
+            0.0,
+            STALE_SERVER_SECS,
+            vec![3000],
+            Some("/Applications/DevHelper.app/Contents/MacOS/node"),
+        ),
+        "/Users/dev/my-app",
+    )];
+    let listening = vec![(3000, 7704)];
+    let out = launchd(&procs, &listening, false);
+    assert_eq!(out.len(), 1);
+    assert!(out[0].reasons.iter().any(|r| r == "stale-server"));
+}
+
+#[test]
+fn launchd_skips_docker_app_bundle() {
+    let procs = vec![with_cwd(
+        proc(
+            8801,
+            1,
+            "com.docker.backend",
+            0.4,
+            86_400,
+            vec![],
+            Some("/Applications/Docker.app/Contents/MacOS/com.docker.backend"),
+        ),
+        "/",
+    )];
+    let out = launchd(&procs, &[], false);
+    assert!(out.is_empty());
+}
+
+/// GUI browser, its crashpad handler, and a dev server reparented to launchd.
+fn macos_ppid1_fixture() -> Vec<ProcessInfo> {
+    vec![
+        with_cwd(
+            proc(
+                501,
+                1,
+                "Google Chrome",
+                1.2,
+                86_400,
+                vec![],
+                Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            ),
+            "/",
+        ),
+        proc(
+            502,
+            1,
+            "chrome_crashpad_handler",
+            0.0,
+            86_400,
+            vec![],
+            Some(
+                "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/chrome_crashpad_handler",
+            ),
+        ),
+        with_cwd(
+            proc(
+                503,
+                1,
+                "node",
+                0.0,
+                7_200,
+                vec![],
+                Some("node ./node_modules/.bin/vite"),
+            ),
+            "/Users/dev/my-app",
+        ),
+    ]
+}
+
+#[test]
+fn golden_launchd_skips_gui_apps_and_keeps_orphaned_dev_server() {
+    std::env::set_var("NO_COLOR", "1");
+    let out = launchd(&macos_ppid1_fixture(), &[], false);
+    assert_eq!(out.len(), 1, "only the orphaned dev server is a leftover");
+    assert_eq!(out[0].process.pid, 503);
+    assert!(out[0].reasons.iter().any(|r| r == "orphan-ppid"));
+    assert_eq!(confidence_level(&out[0]), "low");
+
+    let actual = format_candidate_block(&out[0]);
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/clean_macos_launchd.txt"
+    );
+    if std::env::var("UPDATE_GOLDEN").ok().as_deref() == Some("1") {
+        std::fs::write(path, &actual).expect("write golden");
+        return;
+    }
+    let expected = std::fs::read_to_string(path).expect("read golden");
+    assert_eq!(actual, expected);
 }

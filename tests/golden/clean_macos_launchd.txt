@@ -1,0 +1,3 @@
+  LOW    node pid 503 - age 2h stack: vite
+         reasons: stack:vite, orphan-ppid (launchd)
+         cmd: node ./node_modules/.bin/vite
