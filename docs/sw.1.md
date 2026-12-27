@@ -52,7 +52,7 @@ Restart exactly one dev process selected by *:port* or project name. If several 
 Scan common npm, cargo, and pnpm cache locations.
 
 **cache clean** [*providers*]
-Clean selected provider caches by direct file deletion; provider-specific prune commands are not used in v1. Without provider names, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing files. Before deletion, Sweeper shows target paths and total estimated size and requires confirmation. Only built-in provider cache roots are eligible. Symlinked roots are skipped, and symlinks or unsupported file types inside a cache are left in place. **--yes** is required for unattended deletion and never skips these safety checks.
+Clean selected provider caches by direct file deletion; provider-specific prune commands are not used in v1. npm targets its package and npx caches while preserving npm debug logs. pnpm targets both the package store and metadata cache; unlike **pnpm store prune**, direct deletion can remove packages that are still referenced and cause later downloads, but existing projects keep their hard-linked, cloned, or copied files. cargo uses direct deletion. Without provider names, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing files. Before deletion, Sweeper shows target paths and total estimated size and requires confirmation. Only built-in provider cache roots are eligible. Symlinked roots are skipped, and symlinks or unsupported file types inside a cache are left in place. **--yes** is required for unattended deletion and never skips these safety checks.
 
 ## OPTIONS
 

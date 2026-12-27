@@ -11,7 +11,7 @@ fn run_sw_with_home(args: &[&str], home: &std::path::Path) -> std::process::Outp
 }
 
 fn npm_fixture(home: &std::path::Path) -> std::path::PathBuf {
-    let npm = home.join(".npm");
+    let npm = home.join(".npm/_cacache");
     fs::create_dir_all(&npm).unwrap();
     fs::write(npm.join("cache.bin"), vec![0u8; 128]).unwrap();
     npm
@@ -56,6 +56,45 @@ fn cache_clean_json_yes_deletes_temp_cache_contents() {
     assert!(json["freed_bytes"].as_u64().unwrap() >= 128);
     assert!(npm.exists());
     assert!(!npm.join("cache.bin").exists());
+}
+
+#[test]
+fn cache_clean_npm_preserves_debug_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let npm = npm_fixture(dir.path());
+    let logs = dir.path().join(".npm/_logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(logs.join("debug.log"), b"log").unwrap();
+    let output = run_sw_with_home(&["cache", "clean", "npm", "--yes", "--json"], dir.path());
+    assert!(output.status.success());
+    assert!(!npm.join("cache.bin").exists());
+    assert!(logs.join("debug.log").exists());
+}
+
+#[test]
+fn cache_clean_includes_default_pnpm_package_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = if cfg!(target_os = "macos") {
+        dir.path().join("Library/pnpm/store")
+    } else {
+        dir.path().join(".local/share/pnpm/store")
+    };
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("package.bin"), vec![0u8; 128]).unwrap();
+    let output = run_sw_with_home(
+        &["cache", "clean", "pnpm", "--dry-run", "--json"],
+        dir.path(),
+    );
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert!(json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|candidate| {
+            candidate["name"] == "pnpm" && candidate["path"] == store.display().to_string()
+        }));
 }
 
 #[test]

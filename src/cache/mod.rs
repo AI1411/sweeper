@@ -134,25 +134,59 @@ pub fn cache_provider_specs() -> Vec<CacheProviderSpec> {
 }
 
 fn cache_provider_specs_for_home(home: &Path) -> Vec<CacheProviderSpec> {
-    let pnpm = if cfg!(target_os = "macos") {
-        home.join("Library/Caches/pnpm")
-    } else {
-        home.join(".local/share/pnpm/store")
-    };
-    vec![
+    let cargo_home = absolute_env_path("CARGO_HOME").unwrap_or_else(|| home.join(".cargo"));
+    let pnpm_store = absolute_env_path("PNPM_HOME")
+        .map(|pnpm_home| pnpm_home.join("store"))
+        .or_else(|| {
+            absolute_env_path("XDG_DATA_HOME").map(|data_home| data_home.join("pnpm/store"))
+        })
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                home.join("Library/pnpm/store")
+            } else {
+                home.join(".local/share/pnpm/store")
+            }
+        });
+    let pnpm_cache = absolute_env_path("XDG_CACHE_HOME")
+        .map(|cache_home| cache_home.join("pnpm"))
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                home.join("Library/Caches/pnpm")
+            } else {
+                home.join(".cache/pnpm")
+            }
+        });
+    let mut specs = vec![
         CacheProviderSpec {
             name: "npm".into(),
-            path: home.join(".npm"),
+            path: home.join(".npm/_cacache"),
+        },
+        CacheProviderSpec {
+            name: "npm".into(),
+            path: home.join(".npm/_npx"),
         },
         CacheProviderSpec {
             name: "cargo".into(),
-            path: home.join(".cargo/registry"),
+            path: cargo_home.join("registry"),
         },
         CacheProviderSpec {
             name: "pnpm".into(),
-            path: pnpm,
+            path: pnpm_store,
         },
-    ]
+    ];
+    if !specs.iter().any(|spec| spec.path == pnpm_cache) {
+        specs.push(CacheProviderSpec {
+            name: "pnpm".into(),
+            path: pnpm_cache,
+        });
+    }
+    specs
+}
+
+fn absolute_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 fn home_dir() -> Option<PathBuf> {

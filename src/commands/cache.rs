@@ -177,10 +177,12 @@ fn filter_cache_entries(
     if providers.is_empty() {
         return Ok(entries.to_vec());
     }
-    let known_providers = specs
+    let mut known_providers = specs
         .iter()
         .map(|spec| spec.name.as_str())
         .collect::<Vec<_>>();
+    known_providers.sort_unstable();
+    known_providers.dedup();
     for provider in providers {
         if !known_providers
             .iter()
