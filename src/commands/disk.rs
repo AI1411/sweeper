@@ -599,8 +599,9 @@ fn planned_command(candidate: &DiskPruneCandidate) -> String {
     if candidate.category == DiskPruneCategory::UnusedVolumes {
         return match &candidate.volume_names {
             Some(names) => format!(
-                "docker volume rm <{} unused anonymous volumes>",
-                names.len()
+                "docker volume rm <{} unused anonymous volume{}>",
+                names.len(),
+                if names.len() == 1 { "" } else { "s" }
             ),
             None => "docker volume rm <unused anonymous volumes>".into(),
         };
