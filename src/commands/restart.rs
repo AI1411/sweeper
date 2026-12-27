@@ -747,34 +747,34 @@ fn output_result(
         RestartStatus::KillFailed => {
             eprintln!(
                 "{}",
-                style::error(
+                style::error(sanitize_cli(
                     execution
                         .error
                         .as_deref()
                         .unwrap_or("kill failed; process was not restarted")
-                )
+                ))
             );
         }
         RestartStatus::Unrestartable => {
             eprintln!(
                 "{}",
-                style::error(
+                style::error(sanitize_cli(
                     execution
                         .error
                         .as_deref()
                         .unwrap_or("cannot restart safely; no signal was sent")
-                )
+                ))
             );
         }
         RestartStatus::RestartFailed => {
             eprintln!(
                 "{}",
-                style::error(
+                style::error(sanitize_cli(
                     execution
                         .error
                         .as_deref()
                         .unwrap_or("process was killed, but restart failed")
-                )
+                ))
             );
             if let Some(plan) = plan {
                 eprintln!(
