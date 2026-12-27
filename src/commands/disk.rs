@@ -443,6 +443,19 @@ fn unused_anonymous_volumes() -> Option<Vec<String>> {
         "label=com.docker.volume.anonymous",
         "--quiet",
     ])
+    .map(|names| {
+        names
+            .into_iter()
+            .filter(|name| is_generated_volume_name(name))
+            .collect()
+    })
+}
+
+fn is_generated_volume_name(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
 fn choose_prune_categories(reader: &mut dyn BufRead) -> std::io::Result<Vec<DiskPruneCategory>> {
@@ -812,5 +825,18 @@ Containers      5         2         1.2GB     800MB (66%)
         let mut input = std::io::Cursor::new("all\n");
         let categories = choose_prune_categories(&mut input).unwrap();
         assert_eq!(categories, DiskPruneCategory::all());
+    }
+    #[test]
+    fn generated_volume_names_require_sixty_four_hex_digits() {
+        assert!(is_generated_volume_name(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        ));
+        assert!(!is_generated_volume_name("restored-database"));
+        assert!(!is_generated_volume_name(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
+        ));
+        assert!(!is_generated_volume_name(
+            "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"
+        ));
     }
 }

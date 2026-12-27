@@ -46,6 +46,7 @@ if args == ['volume', 'ls', '--filter', 'dangling=true', '--filter', 'label=com.
         sys.exit(1)
     if not (state / 'volume').exists():
         print('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+        print('restored-database')
     sys.exit(0)
 if len(args) >= 3 and args[:2] == ['volume', 'rm']:
     log = os.environ.get('MOCK_DOCKER_LOG')
