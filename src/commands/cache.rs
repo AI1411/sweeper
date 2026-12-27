@@ -139,9 +139,11 @@ pub fn run_cache_clean(
         return crate::exit_code::cancelled();
     }
 
+    let blocked_is_incomplete =
+        !blocked.is_empty() && (!providers.is_empty() || indices.len() == entries.len());
     let results = clean_selected_caches(&selected, &specs);
     print!("{}", format_cache_clean_results(&results));
-    finish_cache_clean_results(&results)
+    finish_cache_clean_results(&results, blocked_is_incomplete)
 }
 
 fn run_cache_clean_json(
@@ -172,7 +174,7 @@ fn run_cache_clean_json(
 
     let results = clean_selected_caches(entries, specs);
     let freed_bytes = results.iter().map(|result| result.freed_bytes).sum();
-    let status = cache_clean_overall_status(&results).to_string();
+    let status = cache_clean_overall_status(&results, !blocked.is_empty()).to_string();
     emit_json(&CacheCleanJson {
         dry_run,
         status,
@@ -182,7 +184,7 @@ fn run_cache_clean_json(
         freed_bytes,
         skipped: blocked_json(blocked),
     })?;
-    finish_cache_clean_results(&results)
+    finish_cache_clean_results(&results, !blocked.is_empty())
 }
 
 fn filter_cache_entries(
@@ -287,10 +289,14 @@ fn clean_selected_caches(
     results
 }
 
-fn cache_clean_overall_status(results: &[CacheCleanResult]) -> &'static str {
-    if results
-        .iter()
-        .all(|result| result.status == CacheCleanStatus::Deleted)
+fn cache_clean_overall_status(
+    results: &[CacheCleanResult],
+    blocked_is_incomplete: bool,
+) -> &'static str {
+    if !blocked_is_incomplete
+        && results
+            .iter()
+            .all(|result| result.status == CacheCleanStatus::Deleted)
     {
         "completed"
     } else {
@@ -298,11 +304,11 @@ fn cache_clean_overall_status(results: &[CacheCleanResult]) -> &'static str {
     }
 }
 
-fn finish_cache_clean_results(results: &[CacheCleanResult]) -> anyhow::Result<()> {
-    if results
-        .iter()
-        .all(|result| result.status == CacheCleanStatus::Deleted)
-    {
+fn finish_cache_clean_results(
+    results: &[CacheCleanResult],
+    blocked_is_incomplete: bool,
+) -> anyhow::Result<()> {
+    if cache_clean_overall_status(results, blocked_is_incomplete) == "completed" {
         Ok(())
     } else {
         crate::exit_code::finish(crate::exit_code::INCOMPLETE)

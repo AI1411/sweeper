@@ -162,3 +162,26 @@ fn cache_clean_symlinked_provider_parent_is_excluded() {
     assert!(stdout.contains("path indirection"));
     assert!(real_npm.join("_cacache/cache.bin").exists());
 }
+
+#[test]
+fn cache_clean_explicit_provider_with_blocked_root_is_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let npm = npm_fixture(dir.path());
+    let real_npx = dir.path().join("real-npx");
+    fs::create_dir_all(&real_npx).unwrap();
+    fs::write(real_npx.join("keep.bin"), b"keep").unwrap();
+    std::os::unix::fs::symlink(&real_npx, dir.path().join(".npm/_npx")).unwrap();
+    let output = run_sw_with_home(&["cache", "clean", "npm", "--yes", "--json"], dir.path());
+    assert_eq!(output.status.code(), Some(3));
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("valid json");
+    assert_eq!(json["status"], "incomplete");
+    assert_eq!(json["results"][0]["status"], "deleted");
+    assert!(json["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|skipped| { skipped["path"].as_str().unwrap().ends_with(".npm/_npx") }));
+    assert!(!npm.join("cache.bin").exists());
+    assert!(real_npx.join("keep.bin").exists());
+}
