@@ -1,6 +1,6 @@
 use sweeper::clean::{
     apply_excludes, confidence_level, propose_leftovers, propose_leftovers_for,
-    propose_leftovers_with_stale_policies, zombie_notices, zombie_notices_for, CleanCandidate,
+    propose_leftovers_for_with_stale_policies, zombie_notices, zombie_notices_for, CleanCandidate,
     InitProcess, Reason, StalePolicy, IDLE_LISTENER_SECS, STALE_SERVER_SECS,
 };
 use sweeper::commands::clean::format_candidate_block;
@@ -75,7 +75,7 @@ fn custom_stale_threshold_can_make_listener_stale_earlier() {
         proc(101, 50, "node", 1.0, 3600, vec![3000], None),
     ];
     let listening = vec![(3000, 101)];
-    assert!(propose_leftovers(&procs, &listening).is_empty());
+    assert!(propose_leftovers_for(&procs, &listening, InitProcess::Launchd, &|_| false).is_empty());
     let policies = std::collections::HashMap::from([(
         101,
         StalePolicy {
@@ -83,7 +83,13 @@ fn custom_stale_threshold_can_make_listener_stale_earlier() {
             stale_after_secs: Some(30 * 60),
         },
     )]);
-    let out = propose_leftovers_with_stale_policies(&procs, &listening, &policies);
+    let out = propose_leftovers_for_with_stale_policies(
+        &procs,
+        &listening,
+        InitProcess::Launchd,
+        &|_| false,
+        &policies,
+    );
     assert_eq!(out.len(), 1);
     assert!(out[0].reasons.iter().any(|r| r == "stale-server"));
 }
@@ -95,7 +101,10 @@ fn never_stale_suppresses_stale_only_candidate() {
         proc(102, 50, "node", 1.0, STALE_SERVER_SECS, vec![3000], None),
     ];
     let listening = vec![(3000, 102)];
-    assert_eq!(propose_leftovers(&procs, &listening).len(), 1);
+    assert_eq!(
+        propose_leftovers_for(&procs, &listening, InitProcess::Launchd, &|_| false).len(),
+        1
+    );
     let policies = std::collections::HashMap::from([(
         102,
         StalePolicy {
@@ -103,7 +112,14 @@ fn never_stale_suppresses_stale_only_candidate() {
             stale_after_secs: None,
         },
     )]);
-    assert!(propose_leftovers_with_stale_policies(&procs, &listening, &policies).is_empty());
+    assert!(propose_leftovers_for_with_stale_policies(
+        &procs,
+        &listening,
+        InitProcess::Launchd,
+        &|_| false,
+        &policies,
+    )
+    .is_empty());
 }
 
 #[test]
