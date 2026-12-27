@@ -130,6 +130,7 @@ pub fn cache_provider_specs() -> Vec<CacheProviderSpec> {
     let Some(home) = home_dir() else {
         return Vec::new();
     };
+    let home = home.canonicalize().unwrap_or(home);
     cache_provider_specs_for_home(&home)
 }
 
@@ -362,7 +363,11 @@ pub(crate) fn validate_clean_root(
     if !metadata.is_dir() {
         return Some("cache root is not a directory".into());
     }
-    None
+    match fs::canonicalize(&entry.path) {
+        Ok(canonical) if canonical == entry.path => None,
+        Ok(_) => Some("cache root contains symbolic links or path indirection".into()),
+        Err(_) => Some("cache root cannot be resolved".into()),
+    }
 }
 
 #[derive(Default)]

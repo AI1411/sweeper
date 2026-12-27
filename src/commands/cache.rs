@@ -430,6 +430,12 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn fixture_base(dir: &tempfile::TempDir) -> std::path::PathBuf {
+        dir.path()
+            .canonicalize()
+            .unwrap_or_else(|_| dir.path().to_path_buf())
+    }
+
     fn fixture_entry(root: &std::path::Path, name: &str) -> (CacheEntry, CacheProviderSpec) {
         (
             CacheEntry {
@@ -465,7 +471,7 @@ mod tests {
     #[test]
     fn direct_delete_removes_temp_cache_contents() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("npm");
+        let root = fixture_base(&dir).join("npm");
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(root.join("nested/cache.bin"), vec![0u8; 128]).unwrap();
         let (entry, spec) = fixture_entry(&root, "npm");
@@ -479,7 +485,7 @@ mod tests {
     #[test]
     fn symlink_inside_cache_is_skipped() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("npm");
+        let root = fixture_base(&dir).join("npm");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("cache.bin"), vec![0u8; 64]).unwrap();
         std::os::unix::fs::symlink("/tmp", root.join("link")).unwrap();
@@ -494,10 +500,10 @@ mod tests {
     #[test]
     fn symlink_cache_root_is_skipped() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real");
+        let real = fixture_base(&dir).join("real");
         fs::create_dir_all(&real).unwrap();
         fs::write(real.join("keep.bin"), b"keep").unwrap();
-        let root = dir.path().join("npm");
+        let root = fixture_base(&dir).join("npm");
         std::os::unix::fs::symlink(&real, &root).unwrap();
         let (entry, spec) = fixture_entry(&root, "npm");
         let result = clean_cache_entry(&entry, &[spec]);
@@ -512,7 +518,7 @@ mod tests {
     #[test]
     fn dry_run_output_does_not_require_confirmation_or_delete() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("cargo");
+        let root = fixture_base(&dir).join("cargo");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("cache.bin"), vec![0u8; 32]).unwrap();
         let (entry, _spec) = fixture_entry(&root, "cargo");

@@ -2,9 +2,10 @@ use std::fs;
 use std::process::Command;
 
 fn run_sw_with_home(args: &[&str], home: &std::path::Path) -> std::process::Output {
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     Command::new(env!("CARGO_BIN_EXE_sw"))
         .args(args)
-        .env("HOME", home)
+        .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env_remove("CARGO_HOME")
         .env_remove("PNPM_HOME")
@@ -96,7 +97,8 @@ fn cache_clean_includes_default_pnpm_package_store() {
         .unwrap()
         .iter()
         .any(|candidate| {
-            candidate["name"] == "pnpm" && candidate["path"] == store.display().to_string()
+            candidate["name"] == "pnpm"
+                && candidate["path"] == store.canonicalize().unwrap().display().to_string()
         }));
 }
 
@@ -139,4 +141,24 @@ fn cache_clean_symlink_root_is_excluded_before_confirmation() {
     assert_eq!(json["candidates"].as_array().unwrap().len(), 0);
     assert!(String::from_utf8_lossy(&output.stdout).contains("symbolic link"));
     assert!(real.join("cache.bin").exists());
+}
+
+#[test]
+fn cache_clean_symlinked_provider_parent_is_excluded() {
+    let dir = tempfile::tempdir().unwrap();
+    let real_npm = dir.path().join("real-npm");
+    fs::create_dir_all(real_npm.join("_cacache")).unwrap();
+    fs::write(real_npm.join("_cacache/cache.bin"), b"cache").unwrap();
+    std::os::unix::fs::symlink(&real_npm, dir.path().join(".npm")).unwrap();
+    let output = run_sw_with_home(
+        &["cache", "clean", "npm", "--dry-run", "--json"],
+        dir.path(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert_eq!(json["status"], "no_match");
+    assert_eq!(json["candidates"].as_array().unwrap().len(), 0);
+    assert!(stdout.contains("path indirection"));
+    assert!(real_npm.join("_cacache/cache.bin").exists());
 }
