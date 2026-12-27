@@ -324,15 +324,23 @@ pub fn clean_cache_entry(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> Cac
         .map(|spec| spec.direct_delete_method())
         .unwrap_or("direct file deletion")
         .to_string();
-    let size_before_bytes = dir_size(&entry.path);
     let invalid_reason = validate_clean_root(entry, specs);
+    let size_before_bytes = if invalid_reason.is_none() {
+        dir_size(&entry.path)
+    } else {
+        0
+    };
     let mut stats = CleanStats::default();
     if invalid_reason.is_none() {
         remove_cache_contents(&entry.path, &mut stats);
     } else if let Some(reason) = invalid_reason.as_deref() {
         record_skip(&mut stats, &entry.path, reason);
     }
-    let size_after_bytes = dir_size(&entry.path);
+    let size_after_bytes = if invalid_reason.is_none() {
+        dir_size(&entry.path)
+    } else {
+        size_before_bytes
+    };
     let freed_bytes = size_before_bytes.saturating_sub(size_after_bytes);
     let status = if invalid_reason.is_some() {
         CacheCleanStatus::Skipped
