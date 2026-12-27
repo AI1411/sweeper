@@ -80,7 +80,7 @@ impl CleanRuleScope {
     fn allows_project_rules(&self, proc: &ProcessInfo) -> bool {
         self.owners
             .get(&proc.pid)
-            .is_none_or(|owner| *owner == self.current_uid)
+            .is_some_and(|owner| *owner == self.current_uid)
     }
 }
 
@@ -531,6 +531,24 @@ mod tests {
             compile_clean_rules_with_user_scope(&[proc], &user, "user-config", Some(&scope))
                 .unwrap();
         assert_eq!(compiled.exclusions[&10].action, "excluded_process");
+    }
+
+    #[test]
+    fn unknown_owner_project_config_is_not_read() {
+        let (_dir, root) = project_fixture();
+        fs::write(root.join(".sweeper.toml"), "[clean\n").unwrap();
+        let proc = proc_with_cwd(10, "node", None, root.to_str().unwrap());
+        let scope = CleanRuleScope {
+            owners: HashMap::new(),
+            current_uid: 1000,
+        };
+        compile_clean_rules_with_user_scope(
+            &[proc],
+            &SweeperConfig::default(),
+            "user-config",
+            Some(&scope),
+        )
+        .unwrap();
     }
 
     #[test]
