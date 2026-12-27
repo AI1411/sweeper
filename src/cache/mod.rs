@@ -188,6 +188,7 @@ fn absolute_env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
+        .map(|path| path.canonicalize().unwrap_or(path))
 }
 
 fn home_dir() -> Option<PathBuf> {

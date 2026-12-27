@@ -185,3 +185,31 @@ fn cache_clean_explicit_provider_with_blocked_root_is_incomplete() {
     assert!(!npm.join("cache.bin").exists());
     assert!(real_npx.join("keep.bin").exists());
 }
+
+#[test]
+fn cache_clean_accepts_provider_env_path_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let actual_home = dir.path().join("actual-home");
+    let cargo_registry = actual_home.join(".cargo/registry");
+    fs::create_dir_all(&cargo_registry).unwrap();
+    fs::write(cargo_registry.join("cache.bin"), b"cache").unwrap();
+    let alias_home = dir.path().join("alias-home");
+    std::os::unix::fs::symlink(&actual_home, &alias_home).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["cache", "clean", "cargo", "--dry-run", "--json"])
+        .env("HOME", &alias_home)
+        .env("CARGO_HOME", alias_home.join(".cargo"))
+        .env("XDG_CACHE_HOME", actual_home.join(".cache"))
+        .env_remove("PNPM_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .expect("run sw");
+    assert!(output.status.success());
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("valid json");
+    assert!(json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|candidate| candidate["name"] == "cargo"));
+}
