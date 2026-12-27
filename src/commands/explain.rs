@@ -71,7 +71,9 @@ pub fn run_explain(target: &str, json: bool, allow_other_users: bool) -> anyhow:
     };
 
     let mut procs = list_processes_with_cpu();
-    let ports = listening_ports().unwrap_or_default();
+    let ports = listening_ports().map_err(|err| {
+        anyhow::anyhow!("port lookup unavailable; cannot explain targets accurately: {err}")
+    })?;
     merge_ports(&mut procs, &ports);
     let groups = group_projects(&procs);
 
