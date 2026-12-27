@@ -134,7 +134,7 @@ pub fn run_explain(target: &str, json: bool, allow_other_users: bool) -> anyhow:
         return crate::exit_code::no_match();
     }
 
-    let compiled_rules = match compile_clean_rules(&procs, allow_other_users) {
+    let compiled_rules = match compile_clean_rules(&selected, allow_other_users) {
         Ok(rules) => rules,
         Err(error) => {
             eprintln!("{}", style::warn(sanitize_cli(&error)));

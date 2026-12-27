@@ -236,3 +236,31 @@ fn explain_reflects_project_rule_exclusion() {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("not a current clean candidate"));
 }
+
+#[test]
+fn explain_ignores_malformed_config_from_unrelated_process() {
+    let _lock = CLEAN_RULE_TEST_LOCK.lock().unwrap();
+    let home = tempfile::tempdir().expect("home");
+    let bad = home.path().join("bad");
+    let good = home.path().join("good");
+    for project in [&bad, &good] {
+        std::fs::create_dir_all(project).expect("project");
+        std::fs::write(project.join("package.json"), "{}").expect("package");
+    }
+    std::fs::write(bad.join(".sweeper.toml"), "[clean\n").expect("bad config");
+    let (_bad_pid, _bad_cleanup) = spawn_orphan_node(&bad);
+    let (good_pid, _good_cleanup) = spawn_orphan_node(&good);
+    wait_for_orphan(good_pid);
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["explain", &good_pid.to_string()])
+        .env("HOME", home.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run sw explain");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("pid {good_pid}")));
+}
