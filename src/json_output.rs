@@ -71,6 +71,31 @@ pub struct CleanCandidateJson {
     pub memory_bytes: u64,
     pub reasons: Vec<String>,
     pub confidence: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub applied_rules: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CleanRuleDecisionJson {
+    pub pid: u32,
+    pub process_name: String,
+    pub project: Option<String>,
+    pub action: String,
+    pub detail: String,
+    pub source: String,
+}
+
+impl From<&crate::config::rules::CleanRuleDecision> for CleanRuleDecisionJson {
+    fn from(decision: &crate::config::rules::CleanRuleDecision) -> Self {
+        Self {
+            pid: decision.pid,
+            process_name: decision.process_name.clone(),
+            project: decision.project.clone(),
+            action: decision.action.clone(),
+            detail: decision.detail.clone(),
+            source: decision.source.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -107,6 +132,8 @@ pub struct CleanJson {
     pub summary: CleanSummaryJson,
     pub orbstack_reclaim: Option<CleanOrbstackReclaimJson>,
     pub disk_reclaimable_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rule_decisions: Vec<CleanRuleDecisionJson>,
 }
 
 #[derive(Debug, Serialize)]

@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::clean::{
-    apply_excludes, confidence_level, format_reasons_display, propose_leftovers, CleanCandidate,
+    apply_excludes, confidence_level, format_reasons_display,
+    propose_leftovers_with_stale_policies, CleanCandidate,
 };
+use crate::config::rules::compile_clean_rules;
 use crate::json_output::{
     emit_json, ExplainCleanJson, ExplainJson, ExplainProcessJson, ExplainProcessRefJson,
     ExplainProjectJson, ExplainSafetyJson,
@@ -132,8 +134,25 @@ pub fn run_explain(target: &str, json: bool, allow_other_users: bool) -> anyhow:
         return crate::exit_code::no_match();
     }
 
+    let compiled_rules = match compile_clean_rules(&selected, allow_other_users) {
+        Ok(rules) => rules,
+        Err(error) => {
+            eprintln!("{}", style::warn(sanitize_cli(&error)));
+            return crate::exit_code::finish(crate::exit_code::USAGE);
+        }
+    };
     let excludes = crate::config::effective_clean_excludes(&[]);
-    let candidates = apply_excludes(propose_leftovers(&procs, &ports), &excludes);
+    let candidates = apply_excludes(
+        propose_leftovers_with_stale_policies(&procs, &ports, &compiled_rules.stale_policies)
+            .into_iter()
+            .filter(|candidate| {
+                !compiled_rules
+                    .exclusions
+                    .contains_key(&candidate.process.pid)
+            })
+            .collect(),
+        &excludes,
+    );
     let guard = KillGuard::live(allow_other_users);
     let payload = build_payload(
         target,

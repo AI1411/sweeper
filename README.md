@@ -94,7 +94,7 @@ sw doctor       # diagnose setup
 - **Kill selection**: After `sw node`, `sw :3000`, or `sw clean` lists matches, answer `Kill all?` or pick rows with `1,3`, ranges (`1-3`), `all`, `high` (clean only), or `q`. Empty Enter cancels.
 - **`sw <name>`**: An empty or whitespace-only query is a usage error (exit 2). The running `sw` process, its other threads, and its ancestors are never selected, so the query cannot match the command that contains it.
 - **Targets**: One process name (`sw node`) or one or more ports (`sw :3000`, `sw :3000 :3001`, `:3000-3010`). A name together with a port, or more than one name, is a usage error (exit 2). Extra targets are not dropped.
-- **`sw clean`**: `--exclude <pattern>` skips candidates whose name or PID contains the pattern (repeatable). Also honors `SWEEPER_CLEAN_EXCLUDE` (comma-separated) and the user `config.toml` (`clean.exclude`) — see platform paths above.
+- **`sw clean`**: `--exclude <pattern>` skips candidates whose name or PID contains the pattern (repeatable). Also honors `SWEEPER_CLEAN_EXCLUDE` (comma-separated) and the user `config.toml` (`clean.exclude`) — see platform paths above. Project-specific rules are documented below; `--explain-rules` shows exclusions and stale-threshold decisions.
 - **`sw explain`**: Read-only inspection of a PID, `:port`, or project. Shows command, cwd, parent chain, ports, CPU, memory, age, inferred project/workspace/session, safety status, and the current `clean` confidence/reasons when applicable. It never sends signals. If several projects match, it lists them and asks for a more specific query.
 - **`sw restart`**: Restarts exactly one dev process selected by `:port` or project name. It shows command, cwd, PID, ports, and signal policy before confirmation; `--dry-run` only prints that plan. SIGTERM is always first, and `--yes` never enables SIGKILL. If the original argv or cwd cannot be identified confidently, nothing is signaled. When several processes match, an interactive terminal can choose one; non-interactive use must select a unique `:port`.
 - **`sw cache clean`**: Cleans only built-in npm, cargo, and pnpm cache roots by direct file deletion. npm targets `_cacache` / `_npx` and leaves `_logs` intact. pnpm targets both the package store and metadata cache; unlike `pnpm store prune`, this direct deletion can remove packages that are still referenced, so they may be downloaded again later, while existing projects keep their hard-linked/cloned/copied files. cargo has no standard prune command in v1. Use `--dry-run` to preview, provider names such as `sw cache clean cargo npm` to select directly, or an interactive terminal for numbered multi-selection. The confirmation shows target paths and total estimated size. A cache root that is a symlink or otherwise unexpected is excluded before confirmation, and symlinks or unsupported file types inside a cache are left in place.
@@ -102,6 +102,34 @@ sw doctor       # diagnose setup
 - **`sw project`**: Recognizes monorepo workspaces (`pnpm-workspace.yaml`, npm `workspaces`, `turbo.json`, `nx.json`) and shows tmux/screen session labels when detected. Different git worktree paths appear as separate groups. Remote/nested tmux sessions may not resolve a session name.
 - **`sw memory`**: `sw memory reclaim` reclaims OrbStack VM memory (confirmation required). `sw memory watch` streams usage (`--interval`, `--containers`). Show mode supports `--sort`, `--warn-above`, and `--leaks`.
 - **`sw watch`**: `sw watch :3000` waits until a process listens. Use `--free` or `--until free` to wait until released. `--interval` defaults to 1s (minimum 0.5s). Distinct from `sw memory watch`.
+
+### Project clean rules
+
+`sw clean` reads the user `config.toml` and project-local `.sweeper.toml` files. A project file is looked up only at the inferred workspace root and package/project root; Sweeper does not scan the whole home directory. In a monorepo, both the workspace root configuration and the package configuration can apply.
+
+```toml
+# .sweeper.toml
+[clean]
+exclude_processes = ["postgres", "redis"]
+exclude_commands = ["storybook", "license-server"]
+
+[[clean.project_rules]]
+project = "my-monorepo/api"
+exclude_processes = ["uvicorn"]
+never_stale = true
+
+[[clean.project_rules]]
+project = "my-monorepo/web"
+stale_after_minutes = 360
+```
+
+`exclude_processes` matches the process name case-insensitively; `exclude_commands` matches command-line text case-insensitively. `never_stale = true` suppresses only the stale-server reason for matching processes. `stale_after_minutes` replaces the default stale-server threshold; it does not suppress orphan, idle-listener, or build-watchdog reasons. `stale_after_minutes` must be greater than zero, empty patterns are rejected, and unknown TOML fields are configuration errors.
+
+A `project` rule matches the inferred project display name, workspace/package relative path, project directory basename, workspace name, or absolute project path. In a monorepo it also matches the name and path shown by `sw project` for a process started in a nested package directory. For example, `my-monorepo/api`, `api`, and the absolute path can all select the `api` package depending on how specific the rule should be.
+
+Precedence is user configuration first, then workspace-root `.sweeper.toml`, then package/project `.sweeper.toml`. Within each file, base `[clean]` settings apply before matching `[[clean.project_rules]]`. Process and command exclusions are additive. Scalar stale settings are overwritten by the more-local layer, and a project-local `never_stale = false` can re-enable stale detection after a broader `never_stale = true`.
+
+Use `sw clean --explain-rules` to print applied exclusions and scalar stale decisions. JSON output includes `rule_decisions` and per-candidate `applied_rules` when applicable. A malformed user or project configuration is reported with its path, no processes are evaluated or killed, and `sw clean` exits with usage error status 2. These rules currently affect `sw clean` and the clean diagnosis shown by `sw explain`.
 
 ### Scripting with JSON
 

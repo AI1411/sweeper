@@ -1,9 +1,11 @@
 use crate::clean::{
     apply_excludes, confidence_level, format_age, format_command_snippet, format_reasons_display,
-    propose_leftovers, summarize, zombie_notices, CleanSummary, Reason, ZombieNotice,
+    propose_leftovers, propose_leftovers_with_stale_policies, summarize, zombie_notices,
+    CleanSummary, Reason, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
+use crate::config::rules::{compile_clean_rules, CleanRuleDecision};
 use crate::disk::collect_docker_disk_report;
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
@@ -27,11 +29,53 @@ pub fn run_clean(
     json: bool,
     allow_other_users: bool,
     assume_yes: bool,
+    explain_rules: bool,
 ) -> anyhow::Result<()> {
     let mut procs = list_processes_with_cpu();
     let ports = listening_ports().unwrap_or_default();
     merge_ports(&mut procs, &ports);
-    let mut proposals = propose_leftovers(&procs, &ports);
+    let compiled_rules = match compile_clean_rules(&procs, allow_other_users) {
+        Ok(rules) => rules,
+        Err(error) => {
+            eprintln!("{}", style::warn(sanitize_cli(&error)));
+            eprintln!(
+                "{}",
+                style::warn("Fix the clean rule syntax; no processes were evaluated or killed.")
+            );
+            return crate::exit_code::finish(crate::exit_code::USAGE);
+        }
+    };
+    let default_proposals = propose_leftovers(&procs, &ports);
+    let ruled_proposals =
+        propose_leftovers_with_stale_policies(&procs, &ports, &compiled_rules.stale_policies);
+    let relevant_rule_pids = default_proposals
+        .iter()
+        .chain(ruled_proposals.iter())
+        .map(|candidate| candidate.process.pid)
+        .collect::<std::collections::HashSet<_>>();
+    let mut rule_decisions = Vec::new();
+    let mut proposals = Vec::new();
+    for candidate in ruled_proposals {
+        if let Some(decision) = compiled_rules.exclusions.get(&candidate.process.pid) {
+            rule_decisions.push(decision.clone());
+        } else {
+            proposals.push(candidate);
+        }
+    }
+    for decisions in compiled_rules.scalar_decisions.values() {
+        for decision in decisions {
+            if relevant_rule_pids.contains(&decision.pid) {
+                rule_decisions.push(decision.clone());
+            }
+        }
+    }
+    rule_decisions.sort_by(|a, b| {
+        a.pid
+            .cmp(&b.pid)
+            .then_with(|| a.action.cmp(&b.action))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    rule_decisions.dedup();
     let excludes = crate::config::effective_clean_excludes(exclude);
     proposals = apply_excludes(proposals, &excludes);
     let notices = zombie_notices(&procs);
@@ -48,6 +92,7 @@ pub fn run_clean(
             &reclaim_estimate,
             disk_reclaimable,
             None,
+            &rule_decisions,
         );
         return emit_json(&payload);
     }
@@ -62,6 +107,9 @@ pub fn run_clean(
         print!("{}", format_numbered_candidate_block(i + 1, c));
     }
     print!("{}", format_zombie_notices(&notices));
+    if explain_rules {
+        print!("{}", format_clean_rule_decisions(&rule_decisions));
+    }
     if proposals.is_empty() {
         return Ok(());
     }
@@ -139,6 +187,7 @@ fn build_clean_json(
     reclaim_estimate: &Option<ReclaimEstimate>,
     disk_reclaimable: Option<u64>,
     reclaim_result: Option<&ReclaimResult>,
+    rule_decisions: &[CleanRuleDecision],
 ) -> CleanJson {
     CleanJson {
         candidates: proposals
@@ -150,6 +199,13 @@ fn build_clean_json(
                 memory_bytes: c.process.memory_bytes,
                 reasons: format_reasons_display(c),
                 confidence: confidence_level(c).into(),
+                applied_rules: rule_decisions
+                    .iter()
+                    .filter(|decision| {
+                        decision.pid == c.process.pid && !decision.action.starts_with("excluded")
+                    })
+                    .map(CleanRuleDecision::explanation)
+                    .collect(),
             })
             .collect(),
         zombie_notices: notices
@@ -176,6 +232,10 @@ fn build_clean_json(
             result: reclaim_result.cloned().map(ReclaimResultJson::from),
         }),
         disk_reclaimable_bytes: disk_reclaimable,
+        rule_decisions: rule_decisions
+            .iter()
+            .map(crate::json_output::CleanRuleDecisionJson::from)
+            .collect(),
     }
 }
 
@@ -364,6 +424,40 @@ pub fn format_numbered_candidate_block(n: usize, c: &crate::clean::CleanCandidat
     use std::fmt::Write;
     let mut out = format!("  {n}. ");
     write!(out, "{}", format_candidate_block(c).trim_start()).unwrap();
+    out
+}
+
+pub fn format_clean_rule_decisions(decisions: &[CleanRuleDecision]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    writeln!(out, "{}", style::header("Clean rule decisions")).unwrap();
+    if decisions.is_empty() {
+        writeln!(
+            out,
+            "  {}",
+            style::dim("No user or project clean rules applied.")
+        )
+        .unwrap();
+        return out;
+    }
+    for decision in decisions {
+        let project = decision
+            .project
+            .as_deref()
+            .map(|project| format!(" project {}", sanitize_cli(project)))
+            .unwrap_or_default();
+        writeln!(
+            out,
+            "  pid {} {}{}: {} {} from {}",
+            decision.pid,
+            sanitize_cli(&decision.process_name),
+            project,
+            sanitize_cli(&decision.action),
+            sanitize_cli(&decision.detail),
+            sanitize_cli(&decision.source)
+        )
+        .unwrap();
+    }
     out
 }
 

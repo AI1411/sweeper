@@ -34,7 +34,7 @@ List TCP LISTEN ports with process name and PID.
 Show CPU and memory leaders; interactive kill by rank or PID.
 
 **clean** (**c**)  
-Propose leftover dev candidates (orphans, stale listeners, zombies). Never auto-kills. After the list, confirm all or pick with `1-3`, `all`, `high`, or `q`.
+Propose leftover dev candidates (orphans, stale listeners, zombies). Never auto-kills. After the list, confirm all or pick with `1-3`, `all`, `high`, or `q`. User and project clean rules can exclude processes or adjust stale-server detection; **--explain-rules** prints applied decisions.
 
 **history** (**h**)  
 Show kill history. **--last** prints one entry.
@@ -56,6 +56,31 @@ Clean selected provider caches by direct file deletion; provider-specific prune 
 
 **disk prune**
 Prune Docker resources with category-specific commands after confirmation. The default categories are dangling images, unused build cache, and stopped containers. Unused anonymous volumes are never selected by default; select them explicitly with **--unused-volumes** or their interactive row. Named volumes are kept because Sweeper does not pass **docker volume prune --all**. Category flags are **--build-cache**, **--dangling-images**, **--stopped-containers**, and **--unused-volumes**. Without flags, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing Docker data. Sweeper uses Docker's own prune commands, and dangling-image estimates exclude images referenced by any container, so in-use images, containers, and volumes are not deleted. It shows per-category target counts and estimated sizes plus approximate before/after Docker disk totals. Unused anonymous volume sizes are measured from `docker system df -v` rather than the all-volume summary. Unused anonymous volumes are removed individually with `docker volume rm` only when they carry Docker's anonymous-volume label and have Docker's generated 64-character lowercase hex ID form; named, renamed, or unlabeled volumes are kept. If Docker or OrbStack's Docker-compatible CLI is unavailable, it warns and changes nothing.
+
+## PROJECT CLEAN RULES
+
+**sw clean** reads the user configuration and project-local **.sweeper.toml** files. Project files are read only at the inferred workspace root and package/project root. In a monorepo, workspace-root and package configurations can both apply.
+
+```toml
+[clean]
+exclude_processes = ["postgres"]
+exclude_commands = ["license-server"]
+
+[[clean.project_rules]]
+project = "my-monorepo/api"
+exclude_processes = ["uvicorn"]
+never_stale = true
+
+[[clean.project_rules]]
+project = "my-monorepo/web"
+stale_after_minutes = 360
+```
+
+**exclude_processes** matches process names case-insensitively and **exclude_commands** matches command-line text case-insensitively. **never_stale** suppresses only stale-server detection; **stale_after_minutes** replaces the stale threshold and does not suppress orphan, idle-listener, or build-watchdog reasons. A project rule matches the inferred project display name, package relative path, project basename, workspace name, or absolute path. In a monorepo it also matches the name and path shown by **sw project** for a process started in a nested package directory.
+
+Precedence is user configuration, then workspace-root configuration, then package/project configuration. Within a file, base **[clean]** settings apply before matching **[[clean.project_rules]]**. Exclusions are additive. Scalar stale settings from more-local layers overwrite broader settings, and **never_stale = false** can re-enable stale detection locally.
+
+JSON output includes **rule_decisions** and per-candidate **applied_rules** when applicable. Unknown fields, empty patterns, a zero stale threshold, or malformed TOML are errors. The error includes the configuration path, no processes are evaluated or killed, and **sw clean** exits 2. These rules currently affect **sw clean** and the clean diagnosis shown by **sw explain**.
 
 ## OPTIONS
 

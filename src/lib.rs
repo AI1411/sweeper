@@ -7,6 +7,7 @@ pub mod disk;
 pub mod error;
 pub mod exit_code;
 pub mod external;
+pub(crate) mod fsutil;
 pub mod history;
 pub mod json_output;
 pub(crate) mod kill_flow;

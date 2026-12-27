@@ -84,7 +84,8 @@ fn short_alias_clean() {
     assert_eq!(
         cli.target,
         Target::Sub(SubCommand::Clean {
-            exclude: Vec::new()
+            exclude: Vec::new(),
+            explain_rules: false
         })
     );
 }
@@ -95,7 +96,20 @@ fn clean_exclude_flag() {
     assert_eq!(
         cli.target,
         Target::Sub(SubCommand::Clean {
-            exclude: vec!["python".into(), "1513".into()]
+            exclude: vec!["python".into(), "1513".into()],
+            explain_rules: false
+        })
+    );
+}
+
+#[test]
+fn clean_explain_rules_flag() {
+    let cli = Cli::parse_from(["sw", "clean", "--explain-rules"]);
+    assert_eq!(
+        cli.target,
+        Target::Sub(SubCommand::Clean {
+            exclude: Vec::new(),
+            explain_rules: true
         })
     );
 }
@@ -271,7 +285,8 @@ fn subcommand_clean() {
     assert_eq!(
         cli.target,
         Target::Sub(SubCommand::Clean {
-            exclude: Vec::new()
+            exclude: Vec::new(),
+            explain_rules: false
         })
     );
 }

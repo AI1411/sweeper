@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_WALK: usize = 8;
@@ -51,14 +50,23 @@ pub fn infer_workspace_package(cwd: &str) -> Option<WorkspaceInfo> {
     None
 }
 
+const MAX_METADATA_BYTES: u64 = 1024 * 1024;
+
+fn read_regular_file_to_string(path: &Path) -> std::io::Result<String> {
+    crate::fsutil::read_regular_file_to_string_limited(path, MAX_METADATA_BYTES)
+}
+
 fn is_workspace_root(path: &Path) -> bool {
     if path.join("pnpm-workspace.yaml").is_file() {
         return true;
     }
-    if path.join("turbo.json").is_file() || path.join("nx.json").is_file() {
+    if path.join("turbo.json").is_file() && !is_turbo_package_config(path) {
         return true;
     }
-    if let Ok(text) = fs::read_to_string(path.join("package.json")) {
+    if path.join("nx.json").is_file() {
+        return true;
+    }
+    if let Ok(text) = read_regular_file_to_string(&path.join("package.json")) {
         if text.contains("\"workspaces\"") {
             return true;
         }
@@ -66,8 +74,24 @@ fn is_workspace_root(path: &Path) -> bool {
     false
 }
 
+fn is_turbo_package_config(path: &Path) -> bool {
+    let Ok(text) = read_regular_file_to_string(&path.join("turbo.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    match value.get("extends") {
+        Some(serde_json::Value::Array(entries)) => {
+            entries.iter().any(|entry| entry.as_str() == Some("//"))
+        }
+        Some(serde_json::Value::String(entry)) => entry == "//",
+        _ => false,
+    }
+}
+
 fn workspace_display_name(root: &Path) -> String {
-    if let Ok(text) = fs::read_to_string(root.join("package.json")) {
+    if let Ok(text) = read_regular_file_to_string(&root.join("package.json")) {
         if let Some(name) = parse_json_name_field(&text) {
             return name;
         }
@@ -143,6 +167,36 @@ mod tests {
         fs::create_dir_all(&pkg).unwrap();
         let info = infer_workspace_package(pkg.to_str().unwrap()).unwrap();
         assert_eq!(info.display_name, "repo/packages/api");
+    }
+
+    #[test]
+    fn package_turbo_config_does_not_hide_workspace_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("my-monorepo");
+        let package = root.join("api");
+        write(&root.join("turbo.json"), r#"{"tasks":{}}"#);
+        write(&root.join("package.json"), r#"{"name":"my-monorepo"}"#);
+        write(&package.join("turbo.json"), r#"{"extends":["//"]}"#);
+        write(&package.join("package.json"), "{}");
+        let info = infer_workspace_package(package.to_str().unwrap()).unwrap();
+        assert_eq!(info.workspace_root, root);
+        assert_eq!(info.display_name, "my-monorepo/api");
+    }
+
+    #[test]
+    fn oversized_workspace_metadata_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        fs::write(&path, "x".repeat(1024 * 1024 + 1)).unwrap();
+        assert!(read_regular_file_to_string(&path).is_err());
+    }
+
+    #[test]
+    fn non_regular_workspace_metadata_is_not_read() {
+        let tmp = TempDir::new().unwrap();
+        let fifo = tmp.path().join("package.json");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR).unwrap();
+        assert!(read_regular_file_to_string(&fifo).is_err());
     }
 
     #[test]

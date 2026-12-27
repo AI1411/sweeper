@@ -89,7 +89,7 @@ pub struct ProjectMetadata {
     pub session_label: Option<String>,
 }
 
-const PROJECT_MARKERS: &[&str] = &[
+pub(crate) const PROJECT_MARKERS: &[&str] = &[
     ".git",
     "package.json",
     "Cargo.toml",

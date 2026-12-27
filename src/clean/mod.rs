@@ -245,6 +245,13 @@ pub struct CleanSummary {
     pub estimated_bytes: u64,
 }
 
+/// Per-process override for stale-server detection, normally from clean rules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StalePolicy {
+    pub never_stale: bool,
+    pub stale_after_secs: Option<u64>,
+}
+
 /// What PID 1 is on the host that produced the process snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitProcess {
@@ -267,6 +274,20 @@ pub fn propose_leftovers(procs: &[ProcessInfo], listening: &[(u16, u32)]) -> Vec
     propose_leftovers_for(procs, listening, host_init_process(), &has_controlling_tty)
 }
 
+pub fn propose_leftovers_with_stale_policies(
+    procs: &[ProcessInfo],
+    listening: &[(u16, u32)],
+    stale_policies: &HashMap<u32, StalePolicy>,
+) -> Vec<CleanCandidate> {
+    propose_leftovers_for_with_stale_policies(
+        procs,
+        listening,
+        host_init_process(),
+        &has_controlling_tty,
+        stale_policies,
+    )
+}
+
 /// Propose leftovers with an explicit init process and controlling-TTY probe.
 ///
 /// Tests pass [`InitProcess::Launchd`] to model macOS on any host. `has_tty`
@@ -276,6 +297,17 @@ pub fn propose_leftovers_for(
     listening: &[(u16, u32)],
     init: InitProcess,
     has_tty: &dyn Fn(u32) -> bool,
+) -> Vec<CleanCandidate> {
+    propose_leftovers_for_with_stale_policies(procs, listening, init, has_tty, &HashMap::new())
+}
+
+/// Like [`propose_leftovers_for`], with per-process stale-rule overrides.
+pub fn propose_leftovers_for_with_stale_policies(
+    procs: &[ProcessInfo],
+    listening: &[(u16, u32)],
+    init: InitProcess,
+    has_tty: &dyn Fn(u32) -> bool,
+    stale_policies: &HashMap<u32, StalePolicy>,
 ) -> Vec<CleanCandidate> {
     let listen_pids: HashSet<u32> = listening.iter().map(|(_, pid)| *pid).collect();
     let pid_set: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
@@ -294,6 +326,7 @@ pub fn propose_leftovers_for(
         ports_by_pid: &ports_by_pid,
         init,
         has_tty,
+        stale_policies,
     };
 
     let mut out: Vec<CleanCandidate> = procs
@@ -637,6 +670,7 @@ struct ReasonCtx<'a> {
     ports_by_pid: &'a HashMap<u32, Vec<u16>>,
     init: InitProcess,
     has_tty: &'a dyn Fn(u32) -> bool,
+    stale_policies: &'a HashMap<u32, StalePolicy>,
 }
 
 fn collect_reasons(
@@ -654,7 +688,12 @@ fn collect_reasons(
     } else {
         None
     };
-    let stale = !active_session && listening && p.run_time_secs >= STALE_SERVER_SECS;
+    let stale_policy = ctx.stale_policies.get(&p.pid).copied().unwrap_or_default();
+    let stale_after_secs = stale_policy.stale_after_secs.unwrap_or(STALE_SERVER_SECS);
+    let stale = !stale_policy.never_stale
+        && !active_session
+        && listening
+        && p.run_time_secs >= stale_after_secs;
     let idle_listener = !active_session
         && listening
         && p.run_time_secs >= IDLE_LISTENER_SECS
