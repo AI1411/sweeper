@@ -13,14 +13,24 @@ if args[:2] == ['info', '--format']:
 if args[:2] == ['version', '--format']:
     print(os.environ.get('MOCK_DOCKER_API_VERSION', '1.43'))
     sys.exit(0)
+if args == ['system', 'df', '-v']:
+    print('Local Volumes space usage:')
+    print('')
+    print('VOLUME NAME LINKS SIZE')
+    if not (state / 'volume').exists():
+        print('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 0 10MB')
+        print('postgres_data 1 10MB')
+    print('')
+    print('Build cache usage: 200MB')
+    sys.exit(0)
 if args[:2] == ['system', 'df']:
     def has(name): return (state / name).exists()
     images_size = '50MB' if has('image') else '100MB'
     images_reclaim = '0B' if has('image') else '50MB'
     containers_size = '0B' if has('container') else '20MB'
     containers_reclaim = '0B' if has('container') else '20MB'
-    volumes_size = '0B' if has('volume') else '10MB'
-    volumes_reclaim = '0B' if has('volume') else '10MB'
+    volumes_size = '0B' if has('volume') else '20MB'
+    volumes_reclaim = '0B' if has('volume') else '20MB'
     build_size = '80MB' if has('builder') else '200MB'
     build_reclaim = '80MB' if has('builder') else '150MB'
     print('TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE')

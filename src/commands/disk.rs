@@ -379,10 +379,13 @@ fn inspect_prune_targets(
         }
         DiskPruneCategory::UnusedVolumes => {
             let volumes = unused_anonymous_volumes();
+            let size = volumes
+                .as_ref()
+                .and_then(|volumes| anonymous_volumes_size(volumes));
             (
                 volumes.as_ref().map(|volumes| volumes.len() as u64),
                 false,
-                None,
+                size,
                 volumes,
             )
         }
@@ -536,6 +539,58 @@ fn docker_output_lines(args: &[&str]) -> Option<Vec<String>> {
             .map(str::to_string)
             .collect(),
     )
+}
+
+fn anonymous_volumes_size(names: &[String]) -> Option<u64> {
+    if names.is_empty() {
+        return Some(0);
+    }
+    let output = external::output(Tool::Docker, &["system", "df", "-v"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sizes = parse_verbose_volume_sizes(&String::from_utf8_lossy(&output.stdout))?;
+    let mut total: u64 = 0;
+    for name in names {
+        total = total.saturating_add(*sizes.get(name)?);
+    }
+    Some(total)
+}
+
+fn parse_verbose_volume_sizes(output: &str) -> Option<std::collections::HashMap<String, u64>> {
+    let mut in_volumes = false;
+    let mut found_section = false;
+    let mut sizes = std::collections::HashMap::new();
+    for line in output.lines() {
+        if line.trim() == "Local Volumes space usage:" {
+            in_volumes = true;
+            found_section = true;
+            continue;
+        }
+        if !in_volumes {
+            continue;
+        }
+        if line.starts_with("Build cache usage:") {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("VOLUME NAME") {
+            continue;
+        }
+        let parts = trimmed.split_whitespace().collect::<Vec<_>>();
+        if parts.len() < 3 {
+            continue;
+        }
+        let Some(size) = crate::memory::parse_docker_bytes(parts[2]) else {
+            continue;
+        };
+        sizes.insert(parts[0].to_string(), size);
+    }
+    if found_section {
+        Some(sizes)
+    } else {
+        None
+    }
 }
 
 fn unused_anonymous_volumes() -> Option<Vec<String>> {
@@ -958,5 +1013,29 @@ Reclaimable:   1.5GB
             Some((1, 3 * 1024 * 1024 * 1024 / 2))
         );
         assert_eq!(parse_buildx_du("unexpected"), None);
+    }
+    #[test]
+    fn parses_verbose_volume_sizes() {
+        let output = "\
+Images space usage:
+
+REPOSITORY TAG IMAGE ID SIZE
+alpine latest abc 10MB
+
+Local Volumes space usage:
+
+VOLUME NAME LINKS SIZE
+postgres_data 1 500MB
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef 0 10MB
+
+Build cache usage: 1GB
+";
+        let sizes = parse_verbose_volume_sizes(output).unwrap();
+        assert_eq!(sizes["postgres_data"], 500 * 1024 * 1024);
+        assert_eq!(
+            sizes["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+            10 * 1024 * 1024
+        );
+        assert_eq!(parse_verbose_volume_sizes("unexpected"), None);
     }
 }

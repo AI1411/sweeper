@@ -121,6 +121,10 @@ fn disk_prune_explicit_unused_volumes_prunes_only_volumes() {
         "volume rm 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
     );
     assert_eq!(json["candidates"][0]["target_count"], 1);
+    assert_eq!(
+        json["candidates"][0]["estimated_reclaimable_bytes"],
+        10 * 1024 * 1024
+    );
 }
 
 #[test]
