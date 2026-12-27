@@ -205,3 +205,26 @@ fn disk_prune_volume_list_failure_does_not_delete_or_report_completed() {
     assert_eq!(json["results"][0]["status"], "failed");
     assert!(invocations(&state).is_empty());
 }
+
+#[test]
+fn disk_prune_engine_change_after_preview_blocks_deletion() {
+    let (_dir, bin, state) = fixture();
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["disk", "prune", "--yes", "--json"])
+        .env("PATH", &bin)
+        .env("MOCK_DOCKER_STATE", &state)
+        .env("MOCK_DOCKER_LOG", state.join("invocations.log"))
+        .env("MOCK_SWITCH_ENGINE_AFTER_SCAN", "1")
+        .output()
+        .expect("run sw");
+    assert_eq!(output.status.code(), Some(3));
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("valid json");
+    assert_eq!(json["status"], "incomplete");
+    assert!(json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|result| result["status"] == "failed"));
+    assert!(invocations(&state).is_empty());
+}

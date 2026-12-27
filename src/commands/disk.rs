@@ -218,6 +218,9 @@ pub fn run_disk_prune(
     if !docker_disk_available() {
         return disk_prune_unavailable(dry_run, json);
     }
+    let Some(engine_id) = docker_engine_id() else {
+        return disk_prune_unavailable(dry_run, json);
+    };
     let before = collect_docker_disk_report()?;
     let stdin = std::io::stdin();
     let is_terminal = stdin.is_terminal();
@@ -239,7 +242,7 @@ pub fn run_disk_prune(
     }
     let candidates = disk_prune_candidates(&before, &selected_categories);
     if json {
-        return run_disk_prune_json(&before, &candidates, dry_run, assume_yes);
+        return run_disk_prune_json(&before, &candidates, dry_run, assume_yes, &engine_id);
     }
     if !explicit && !json && !dry_run && !assume_yes && is_terminal {
         print!("{}", format_selected_prune_plan(&candidates));
@@ -266,7 +269,7 @@ pub fn run_disk_prune(
         return crate::exit_code::cancelled();
     }
 
-    let results = execute_disk_prune(&candidates);
+    let results = execute_disk_prune(&candidates, &engine_id);
     let after = collect_docker_disk_report().ok();
     let freed = freed_bytes(&before, after.as_ref());
     print!(
@@ -468,6 +471,7 @@ fn run_disk_prune_json(
     candidates: &[DiskPruneCandidate],
     dry_run: bool,
     assume_yes: bool,
+    engine_id: &str,
 ) -> anyhow::Result<()> {
     if dry_run || !assume_yes {
         emit_json(&DiskPruneJson {
@@ -486,7 +490,7 @@ fn run_disk_prune_json(
         return Ok(());
     }
 
-    let results = execute_disk_prune(candidates);
+    let results = execute_disk_prune(candidates, engine_id);
     let after = collect_docker_disk_report().ok();
     let freed = freed_bytes(before, after.as_ref());
     let status = disk_prune_overall_status(&results).to_string();
@@ -502,10 +506,17 @@ fn run_disk_prune_json(
     finish_disk_prune_results(&results)
 }
 
-fn execute_disk_prune(candidates: &[DiskPruneCandidate]) -> Vec<DiskPruneResult> {
+fn execute_disk_prune(candidates: &[DiskPruneCandidate], engine_id: &str) -> Vec<DiskPruneResult> {
     candidates
         .iter()
         .map(|candidate| {
+            if docker_engine_id().as_deref() != Some(engine_id) {
+                return DiskPruneResult {
+                    category: candidate.category,
+                    status: DiskPruneResultStatus::Failed,
+                    output: "Docker engine changed after the prune plan was shown; nothing was deleted for this category".into(),
+                };
+            }
             if candidate.category == DiskPruneCategory::UnusedVolumes {
                 return prune_unused_volumes(candidate);
             }
@@ -529,6 +540,19 @@ fn execute_disk_prune(candidates: &[DiskPruneCandidate]) -> Vec<DiskPruneResult>
             }
         })
         .collect()
+}
+
+fn docker_engine_id() -> Option<String> {
+    let output = external::output(Tool::Docker, &["info", "--format", "{{.ID}}"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
 }
 
 fn prune_unused_volumes(candidate: &DiskPruneCandidate) -> DiskPruneResult {

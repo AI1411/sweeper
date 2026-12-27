@@ -4,7 +4,11 @@ state = pathlib.Path(os.environ.get('MOCK_DOCKER_STATE', '/tmp/mock-docker-state
 state.mkdir(parents=True, exist_ok=True)
 args = sys.argv[1:]
 if args[:2] == ['info', '--format']:
-    print('27.0.0')
+    if len(args) >= 3 and args[2] == '{{.ID}}':
+        marker = state / 'engine-id'
+        print(marker.read_text().strip() if marker.exists() else os.environ.get('MOCK_DOCKER_ENGINE_ID', 'engine-one'))
+    else:
+        print('27.0.0')
     sys.exit(0)
 if args[:2] == ['version', '--format']:
     print(os.environ.get('MOCK_DOCKER_API_VERSION', '1.43'))
@@ -24,6 +28,8 @@ if args[:2] == ['system', 'df']:
     print(f'Containers      1         0         {containers_size:<9} {containers_reclaim} (100%)')
     print(f'Local Volumes   1         0         {volumes_size:<9} {volumes_reclaim} (0%)')
     print(f'Build Cache     1         0         {build_size:<9} {build_reclaim}')
+    if os.environ.get('MOCK_SWITCH_ENGINE_AFTER_SCAN') and not (state / 'engine-id').exists():
+        (state / 'engine-id').write_text('engine-two')
     sys.exit(0)
 if args == ['image', 'ls', '--filter', 'dangling=true', '--format', '{{.ID}} {{.Size}}']:
     if not (state / 'image').exists():
