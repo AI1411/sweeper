@@ -5,8 +5,8 @@ use serde::Serialize;
 
 use crate::cache::{
     cache_provider_specs, clean_cache_entry, collect_caches_fresh, collect_caches_scanned,
-    format_cache_report, invalidate_scan_cache, CacheCleanResult, CacheCleanStatus, CacheEntry,
-    CacheProviderSpec,
+    format_cache_report, invalidate_scan_cache, validate_clean_root, CacheCleanResult,
+    CacheCleanStatus, CacheEntry, CacheProviderSpec,
 };
 use crate::commands::confirm::confirm_read;
 use crate::commands::select::{parse_selection, ParseHigh};
@@ -50,6 +50,13 @@ struct CacheCleanResultJson {
 }
 
 #[derive(Debug, Serialize)]
+struct CacheCleanSkippedJson {
+    name: String,
+    path: String,
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
 struct CacheCleanJson {
     dry_run: bool,
     status: String,
@@ -57,6 +64,8 @@ struct CacheCleanJson {
     total_size_bytes: u64,
     results: Vec<CacheCleanResultJson>,
     freed_bytes: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<CacheCleanSkippedJson>,
 }
 
 pub fn run_cache_clean(
@@ -74,6 +83,7 @@ pub fn run_cache_clean(
             return crate::exit_code::finish(crate::exit_code::USAGE);
         }
     };
+    let (entries, blocked) = partition_cleanable_entries(entries, &specs);
     if entries.is_empty() {
         if json {
             emit_json(&CacheCleanJson {
@@ -83,17 +93,20 @@ pub fn run_cache_clean(
                 total_size_bytes: 0,
                 results: Vec::new(),
                 freed_bytes: 0,
+                skipped: blocked_json(&blocked),
             })?;
         } else {
-            eprintln!("{}", style::warn("No matching dev caches found."));
+            print!("{}", format_blocked_cache_roots(&blocked));
+            eprintln!("{}", style::warn("No matching deletable dev caches found."));
         }
         return crate::exit_code::no_match();
     }
 
     if json {
-        return run_cache_clean_json(&entries, &specs, dry_run, assume_yes);
+        return run_cache_clean_json(&entries, &blocked, &specs, dry_run, assume_yes);
     }
 
+    print!("{}", format_blocked_cache_roots(&blocked));
     print!("{}", format_cache_clean_candidates(&entries));
     if dry_run {
         println!("{}", style::dim("Dry run; no cache files were changed."));
@@ -133,6 +146,7 @@ pub fn run_cache_clean(
 
 fn run_cache_clean_json(
     entries: &[CacheEntry],
+    blocked: &[(CacheEntry, String)],
     specs: &[CacheProviderSpec],
     dry_run: bool,
     assume_yes: bool,
@@ -151,6 +165,7 @@ fn run_cache_clean_json(
             total_size_bytes,
             results: Vec::new(),
             freed_bytes: 0,
+            skipped: blocked_json(blocked),
         })?;
         return Ok(());
     }
@@ -165,6 +180,7 @@ fn run_cache_clean_json(
         total_size_bytes,
         results: results.iter().map(result_json).collect(),
         freed_bytes,
+        skipped: blocked_json(blocked),
     })?;
     finish_cache_clean_results(&results)
 }
@@ -205,6 +221,33 @@ fn filter_cache_entries(
         .filter(|entry| wanted.contains(&entry.name.to_ascii_lowercase()))
         .cloned()
         .collect())
+}
+
+fn partition_cleanable_entries(
+    entries: Vec<CacheEntry>,
+    specs: &[CacheProviderSpec],
+) -> (Vec<CacheEntry>, Vec<(CacheEntry, String)>) {
+    let mut cleanable = Vec::new();
+    let mut blocked = Vec::new();
+    for entry in entries {
+        if let Some(reason) = validate_clean_root(&entry, specs) {
+            blocked.push((entry, reason));
+        } else {
+            cleanable.push(entry);
+        }
+    }
+    (cleanable, blocked)
+}
+
+fn blocked_json(blocked: &[(CacheEntry, String)]) -> Vec<CacheCleanSkippedJson> {
+    blocked
+        .iter()
+        .map(|(entry, reason)| CacheCleanSkippedJson {
+            name: entry.name.clone(),
+            path: entry.path.display().to_string(),
+            reason: reason.clone(),
+        })
+        .collect()
 }
 
 fn choose_cache_indices(
@@ -289,6 +332,25 @@ fn result_json(result: &CacheCleanResult) -> CacheCleanResultJson {
         skipped_samples: result.skipped_samples.clone(),
         errors: result.errors.clone(),
     }
+}
+
+fn format_blocked_cache_roots(blocked: &[(CacheEntry, String)]) -> String {
+    let mut out = String::new();
+    if blocked.is_empty() {
+        return out;
+    }
+    writeln!(out, "{}", style::warn("Skipped unsafe cache roots")).unwrap();
+    for (entry, reason) in blocked {
+        writeln!(
+            out,
+            "  {:<8} {} ({})",
+            sanitize_cli(&entry.name),
+            sanitize_cli(&entry.path.display().to_string()),
+            sanitize_cli(reason)
+        )
+        .unwrap();
+    }
+    out
 }
 
 fn format_cache_clean_candidates(entries: &[CacheEntry]) -> String {

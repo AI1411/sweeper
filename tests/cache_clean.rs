@@ -116,3 +116,24 @@ fn cache_clean_unknown_provider_is_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown cache provider"));
 }
+
+#[test]
+fn cache_clean_symlink_root_is_excluded_before_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real-cache");
+    fs::create_dir_all(&real).unwrap();
+    fs::write(real.join("cache.bin"), b"cache").unwrap();
+    fs::create_dir_all(dir.path().join(".npm")).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join(".npm/_cacache")).unwrap();
+    let output = run_sw_with_home(
+        &["cache", "clean", "npm", "--dry-run", "--json"],
+        dir.path(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("valid json");
+    assert_eq!(json["status"], "no_match");
+    assert_eq!(json["candidates"].as_array().unwrap().len(), 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("symbolic link"));
+    assert!(real.join("cache.bin").exists());
+}

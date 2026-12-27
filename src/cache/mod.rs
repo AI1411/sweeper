@@ -342,7 +342,10 @@ pub fn clean_cache_entry(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> Cac
     }
 }
 
-fn validate_clean_root(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> Option<String> {
+pub(crate) fn validate_clean_root(
+    entry: &CacheEntry,
+    specs: &[CacheProviderSpec],
+) -> Option<String> {
     let allowed = specs
         .iter()
         .any(|spec| spec.name == entry.name && spec.path == entry.path);
