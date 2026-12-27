@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -55,43 +54,49 @@ pub fn compile_clean_rules(
     }
     validate_config(&user.config)
         .map_err(|error| format!("invalid user config {}: {error}", user.path.display()))?;
-    let scoped_procs: Cow<'_, [ProcessInfo]> = if allow_other_users || procs.is_empty() {
-        Cow::Borrowed(procs)
+    let scope = if allow_other_users || procs.is_empty() {
+        None
     } else {
         let (_, owners) = crate::process::guard::process_index();
-        Cow::Owned(filter_processes_for_rules(
-            procs,
-            &owners,
-            nix::unistd::geteuid().as_raw(),
-        ))
+        Some(CleanRuleScope {
+            owners,
+            current_uid: nix::unistd::geteuid().as_raw(),
+        })
     };
-    compile_clean_rules_with_user(
-        &scoped_procs,
+    compile_clean_rules_with_user_scope(
+        procs,
         &user.config,
         &user.path.display().to_string(),
+        scope.as_ref(),
     )
 }
 
-fn filter_processes_for_rules(
-    procs: &[ProcessInfo],
-    owners: &HashMap<u32, u32>,
+struct CleanRuleScope {
+    owners: HashMap<u32, u32>,
     current_uid: u32,
-) -> Vec<ProcessInfo> {
-    procs
-        .iter()
-        .filter(|proc| {
-            owners
-                .get(&proc.pid)
-                .is_none_or(|owner| *owner == current_uid)
-        })
-        .cloned()
-        .collect()
+}
+
+impl CleanRuleScope {
+    fn allows_project_rules(&self, proc: &ProcessInfo) -> bool {
+        self.owners
+            .get(&proc.pid)
+            .is_none_or(|owner| *owner == self.current_uid)
+    }
 }
 
 pub fn compile_clean_rules_with_user(
     procs: &[ProcessInfo],
     user_config: &SweeperConfig,
     user_source: &str,
+) -> Result<CompiledCleanRules, String> {
+    compile_clean_rules_with_user_scope(procs, user_config, user_source, None)
+}
+
+fn compile_clean_rules_with_user_scope(
+    procs: &[ProcessInfo],
+    user_config: &SweeperConfig,
+    user_source: &str,
+    scope: Option<&CleanRuleScope>,
 ) -> Result<CompiledCleanRules, String> {
     let mut compiled = CompiledCleanRules::default();
     let mut config_cache = HashMap::new();
@@ -107,6 +112,7 @@ pub fn compile_clean_rules_with_user(
         );
 
         if let Some(context) = &context {
+            let read_project_config = scope.is_none_or(|scope| scope.allows_project_rules(proc));
             let mut local_paths = Vec::new();
             if let Some(workspace_root) = &context.workspace_root {
                 if workspace_root != &context.path {
@@ -114,18 +120,20 @@ pub fn compile_clean_rules_with_user(
                 }
             }
             local_paths.push(context.path.clone());
-            for root in local_paths {
-                let config_path = root.join(".sweeper.toml");
-                let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
-                    continue;
-                };
-                apply_clean_layer(
-                    &mut values,
-                    &config.clean,
-                    Some(context),
-                    &config_path.display().to_string(),
-                    true,
-                );
+            if read_project_config {
+                for root in local_paths {
+                    let config_path = root.join(".sweeper.toml");
+                    let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
+                        continue;
+                    };
+                    apply_clean_layer(
+                        &mut values,
+                        &config.clean,
+                        Some(context),
+                        &config_path.display().to_string(),
+                        true,
+                    );
+                }
             }
         }
 
@@ -499,18 +507,20 @@ mod tests {
     }
 
     #[test]
-    fn rule_process_filter_excludes_known_other_users() {
-        let procs = vec![
-            proc_with_cwd(10, "node", None, "/tmp/a"),
-            proc_with_cwd(11, "node", None, "/tmp/b"),
-            proc_with_cwd(12, "node", None, "/tmp/c"),
-        ];
-        let owners = HashMap::from([(10, 1000), (11, 1001)]);
-        let filtered = filter_processes_for_rules(&procs, &owners, 1000);
-        assert_eq!(
-            filtered.iter().map(|proc| proc.pid).collect::<Vec<_>>(),
-            vec![10, 12]
-        );
+    fn user_rules_apply_without_reading_other_user_project_config() {
+        let (_dir, root) = project_fixture();
+        fs::write(root.join(".sweeper.toml"), "[clean\n").unwrap();
+        let mut user = SweeperConfig::default();
+        user.clean.exclude_processes = vec!["node".into()];
+        let proc = proc_with_cwd(10, "node", None, root.to_str().unwrap());
+        let scope = CleanRuleScope {
+            owners: HashMap::from([(10, 1001)]),
+            current_uid: 1000,
+        };
+        let compiled =
+            compile_clean_rules_with_user_scope(&[proc], &user, "user-config", Some(&scope))
+                .unwrap();
+        assert_eq!(compiled.exclusions[&10].action, "excluded_process");
     }
 
     #[test]
