@@ -60,10 +60,10 @@ fn disk_prune_dry_run_json_excludes_volumes_by_default() {
         vec!["dangling_images", "build_cache", "stopped_containers"]
     );
     let candidates = json["candidates"].as_array().unwrap();
-    assert_eq!(candidates[0]["target_count"], 2);
+    assert_eq!(candidates[0]["target_count"], 1);
     assert_eq!(
         candidates[0]["estimated_reclaimable_bytes"],
-        30 * 1024 * 1024
+        10 * 1024 * 1024
     );
     assert_eq!(candidates[0]["command"], "docker image prune -f");
     assert_eq!(candidates[1]["target_count"], 1);
@@ -141,8 +141,8 @@ fn disk_prune_dry_run_human_shows_counts_sizes_and_commands() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("dangling images"));
-    assert!(stdout.contains("2 targets"));
-    assert!(stdout.contains("~30 MB"));
+    assert!(stdout.contains("1 target"));
+    assert!(stdout.contains("~10 MB"));
     assert!(stdout.contains("docker image prune -f"));
     assert!(stdout.contains("docker builder prune -f -a"));
     assert!(stdout.contains("docker container prune -f"));

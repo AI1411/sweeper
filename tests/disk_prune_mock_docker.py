@@ -37,10 +37,16 @@ if args == ['buildx', 'du']:
         print('cache-one                         true           150MB         13 days ago')
     print('Reclaimable:   150MB')
     sys.exit(0)
-if args == ['image', 'ls', '--filter', 'dangling=true', '--format', '{{.ID}} {{.Size}}']:
+if args == ['image', 'ls', '--filter', 'dangling=true', '--no-trunc', '--format', '{{.ID}} {{.Size}}']:
     if not (state / 'image').exists():
-        print('image-one 10MB')
-        print('image-two 20MB')
+        print('sha256:one 10MB')
+        print('sha256:two 20MB')
+    sys.exit(0)
+if args == ['container', 'ls', '--all', '--quiet']:
+    print('container-one')
+    sys.exit(0)
+if args[:3] == ['container', 'inspect', '--format'] and len(args) >= 5:
+    print('sha256:two')
     sys.exit(0)
 if args == ['container', 'ls', '--all', '--size', '--filter', 'status=created', '--filter', 'status=exited', '--filter', 'status=dead', '--format', '{{.ID}} {{.Size}}']:
     if not (state / 'container').exists():

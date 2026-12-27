@@ -357,14 +357,7 @@ fn inspect_prune_targets(
             )
         }
         DiskPruneCategory::DanglingImages => {
-            let (count, size) = inspect_target_sizes(&[
-                "image",
-                "ls",
-                "--filter",
-                "dangling=true",
-                "--format",
-                "{{.ID}} {{.Size}}",
-            ]);
+            let (count, size) = inspect_dangling_images();
             (count, false, size, None)
         }
         DiskPruneCategory::StoppedContainers => {
@@ -430,6 +423,79 @@ fn parse_buildx_du(output: &str) -> Option<(u64, u64)> {
         total_size = total_size.saturating_add(size);
     }
     Some((count, total_size))
+}
+
+fn inspect_dangling_images() -> (Option<u64>, Option<u64>) {
+    let Ok(output) = external::output(
+        Tool::Docker,
+        &[
+            "image",
+            "ls",
+            "--filter",
+            "dangling=true",
+            "--no-trunc",
+            "--format",
+            "{{.ID}} {{.Size}}",
+        ],
+    ) else {
+        return (None, None);
+    };
+    if !output.status.success() {
+        return (None, None);
+    }
+    let Some(used_image_ids) = used_image_ids() else {
+        return (None, None);
+    };
+    let mut count = 0;
+    let mut total_size: u64 = 0;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let Some(id) = parts.next() else {
+            continue;
+        };
+        if used_image_ids.contains(id) {
+            continue;
+        }
+        let Some(size_token) = parts.next() else {
+            continue;
+        };
+        let Some(size) = crate::memory::parse_docker_bytes(size_token) else {
+            continue;
+        };
+        count += 1;
+        total_size = total_size.saturating_add(size);
+    }
+    (Some(count), Some(total_size))
+}
+
+fn used_image_ids() -> Option<std::collections::HashSet<String>> {
+    let output = external::output(Tool::Docker, &["container", "ls", "--all", "--quiet"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let container_ids = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if container_ids.is_empty() {
+        return Some(std::collections::HashSet::new());
+    }
+    let mut args = vec!["container", "inspect", "--format", "{{.Image}}"];
+    args.extend(container_ids.iter().map(String::as_str));
+    let output = external::output(Tool::Docker, &args).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 fn inspect_target_sizes(args: &[&str]) -> (Option<u64>, Option<u64>) {
