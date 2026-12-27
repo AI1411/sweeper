@@ -109,6 +109,8 @@ fn validate_patterns(field: &str, patterns: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
 pub fn load_config_from_path(path: &Path) -> ConfigLoadResult {
     if !path.exists() {
         return ConfigLoadResult {
@@ -117,7 +119,7 @@ pub fn load_config_from_path(path: &Path) -> ConfigLoadResult {
             parse_error: None,
         };
     }
-    match std::fs::read_to_string(path) {
+    match crate::fsutil::read_regular_file_to_string_limited(path, MAX_CONFIG_BYTES) {
         Ok(text) => match parse_config_text(&text) {
             Ok(config) => ConfigLoadResult {
                 config,
@@ -179,6 +181,15 @@ pub fn effective_tui_default_view() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn oversized_config_is_a_clear_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "x".repeat(1024 * 1024 + 1)).unwrap();
+        let loaded = load_config_from_path(&path);
+        assert!(loaded.parse_error.unwrap().contains("too large"));
+    }
+
     use super::*;
     use std::io::Write;
 

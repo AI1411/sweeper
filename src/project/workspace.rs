@@ -1,5 +1,3 @@
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_WALK: usize = 8;
@@ -55,31 +53,7 @@ pub fn infer_workspace_package(cwd: &str) -> Option<WorkspaceInfo> {
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 
 fn read_regular_file_to_string(path: &Path) -> std::io::Result<String> {
-    let fd = nix::fcntl::open(
-        path,
-        nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_CLOEXEC | nix::fcntl::OFlag::O_NONBLOCK,
-        nix::sys::stat::Mode::empty(),
-    )
-    .map_err(|error| std::io::Error::from_raw_os_error(error as i32))?;
-    let mut file = fs::File::from(fd);
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(MAX_METADATA_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_METADATA_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "workspace metadata is too large",
-        ));
-    }
-    String::from_utf8(bytes)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+    crate::fsutil::read_regular_file_to_string_limited(path, MAX_METADATA_BYTES)
 }
 
 fn is_workspace_root(path: &Path) -> bool {
