@@ -142,6 +142,17 @@ pub fn listening_ports_cached(bypass_cache: bool) -> Result<Vec<(u16, u32)>> {
 
 /// Resolve PIDs listening on `port`. Single-port callers may use targeted native/lsof lookup.
 pub fn pids_for_port(port: u16) -> Result<Vec<u32>> {
+    // `/proc/net/tcp` is authoritative on Linux: an empty answer means the
+    // port is free, not that the scan failed. macOS keeps the historical
+    // empty-scan fallback because libproc can return an incomplete table.
+    #[cfg(target_os = "linux")]
+    if let Some(Ok(pids)) = ports_native::try_pids_for_port(port) {
+        let mut pids = pids;
+        pids.sort_unstable();
+        pids.dedup();
+        return Ok(pids);
+    }
+
     let mut pids = select_native_or_lsof(
         ports_native::try_pids_for_port(port),
         |pids| ports_native::native_list_usable(pids),
