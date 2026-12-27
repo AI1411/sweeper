@@ -31,6 +31,12 @@ if args[:2] == ['system', 'df']:
     if os.environ.get('MOCK_SWITCH_ENGINE_AFTER_SCAN') and not (state / 'engine-id').exists():
         (state / 'engine-id').write_text('engine-two')
     sys.exit(0)
+if args == ['buildx', 'du']:
+    print('ID                                RECLAIMABLE    SIZE          LAST ACCESSED')
+    if not (state / 'builder').exists():
+        print('cache-one                         true           150MB         13 days ago')
+    print('Reclaimable:   150MB')
+    sys.exit(0)
 if args == ['image', 'ls', '--filter', 'dangling=true', '--format', '{{.ID}} {{.Size}}']:
     if not (state / 'image').exists():
         print('image-one 10MB')
