@@ -25,6 +25,9 @@ pub enum SubCommand {
     Project {
         name: Option<String>,
     },
+    Explain {
+        target: String,
+    },
     Disk {
         top: Option<usize>,
     },
@@ -157,6 +160,11 @@ enum RawSub {
     #[command(visible_alias = "proj")]
     Project {
         name: Option<String>,
+    },
+    /// Explain a PID, :port, or project before killing it
+    Explain {
+        /// PID, :port, or project name
+        target: String,
     },
     #[command(visible_alias = "d")]
     Disk {
@@ -317,6 +325,7 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
                 limit,
             }),
             RawSub::Project { name } => Target::Sub(SubCommand::Project { name }),
+            RawSub::Explain { target } => Target::Sub(SubCommand::Explain { target }),
             RawSub::Disk { top } => Target::Sub(SubCommand::Disk { top }),
             RawSub::Cache => Target::Sub(SubCommand::Cache),
             RawSub::Docker => Target::Sub(SubCommand::Docker),

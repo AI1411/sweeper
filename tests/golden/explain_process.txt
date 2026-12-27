@@ -1,0 +1,9 @@
+node pid 4812
+  command  node ./node_modules/.bin/vite --port 3000
+  cwd      /Users/dev/my-app/apps/web
+  project  my-app/web (/Users/dev/my-app/apps/web), workspace: /Users/dev/my-app, package: web
+  parent   zsh pid 4301
+  ports    :3000
+  cpu 0.2%   memory 210 MB   age 5h 12m
+  safety   not protected, owned by current user
+  clean    high confidence: stale-server (5h on :3000)

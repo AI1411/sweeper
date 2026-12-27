@@ -2,7 +2,12 @@ use sweeper::clean::{
     confidence_level, format_reasons_display, CleanCandidate, CleanSummary, Reason,
 };
 use sweeper::commands::clean::{format_candidate_block, format_summary_lines};
+use sweeper::commands::explain::format_process_explanation;
 use sweeper::commands::ports_list::format_ports_table;
+use sweeper::json_output::{
+    ExplainCleanJson, ExplainProcessJson, ExplainProcessRefJson, ExplainProjectJson,
+    ExplainSafetyJson,
+};
 use sweeper::process::kill::KillOutcome;
 use sweeper::process::ProcessInfo;
 use sweeper::report::{format_kill_summary, KillResult};
@@ -38,6 +43,47 @@ fn fixture_proc() -> ProcessInfo {
         start_time: 0,
         is_zombie: false,
     }
+}
+
+#[test]
+fn golden_explain_process() {
+    setup_no_color();
+    let process = ExplainProcessJson {
+        pid: 4812,
+        ppid: 4301,
+        name: "node".into(),
+        command: Some("node ./node_modules/.bin/vite --port 3000".into()),
+        cwd: Some("/Users/dev/my-app/apps/web".into()),
+        cpu: 0.2,
+        memory_bytes: 210 * 1024 * 1024,
+        age_secs: Some(5 * 3600 + 12 * 60),
+        ports: vec![3000],
+        parent_chain: vec![ExplainProcessRefJson {
+            pid: 4301,
+            name: "zsh".into(),
+        }],
+        project: Some(ExplainProjectJson {
+            name: "my-app/web".into(),
+            path: "/Users/dev/my-app/apps/web".into(),
+            workspace_root: Some("/Users/dev/my-app".into()),
+            package_name: Some("web".into()),
+            session_label: None,
+            git_branch: Some("main".into()),
+            compose_project: None,
+            dev_script: Some("vite dev".into()),
+        }),
+        safety: ExplainSafetyJson {
+            protected: false,
+            owner_uid: Some(501),
+            owned_by_current_user: Some(true),
+            kill_blocker: None,
+        },
+        clean: Some(ExplainCleanJson {
+            confidence: "high".into(),
+            reasons: vec!["stale-server (5h on :3000)".into()],
+        }),
+    };
+    golden_compare("explain_process", &format_process_explanation(&process));
 }
 
 #[test]
