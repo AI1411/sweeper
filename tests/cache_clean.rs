@@ -6,6 +6,9 @@ fn run_sw_with_home(args: &[&str], home: &std::path::Path) -> std::process::Outp
         .args(args)
         .env("HOME", home)
         .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env_remove("CARGO_HOME")
+        .env_remove("PNPM_HOME")
+        .env_remove("XDG_DATA_HOME")
         .output()
         .expect("run sw")
 }
