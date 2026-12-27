@@ -101,7 +101,12 @@ fn compile_clean_rules_with_user_scope(
     let mut compiled = CompiledCleanRules::default();
     let mut config_cache = HashMap::new();
     for proc in procs {
-        let context = infer_project_rule_context(proc);
+        let read_project_config = scope.is_none_or(|scope| scope.allows_project_rules(proc));
+        let context = if read_project_config {
+            infer_project_rule_context(proc)
+        } else {
+            None
+        };
         let mut values = LayeredRuleValues::default();
         apply_clean_layer(
             &mut values,
@@ -112,7 +117,6 @@ fn compile_clean_rules_with_user_scope(
         );
 
         if let Some(context) = &context {
-            let read_project_config = scope.is_none_or(|scope| scope.allows_project_rules(proc));
             let mut local_paths = Vec::new();
             if let Some(workspace_root) = &context.workspace_root {
                 if workspace_root != &context.path {
@@ -120,20 +124,18 @@ fn compile_clean_rules_with_user_scope(
                 }
             }
             local_paths.push(context.path.clone());
-            if read_project_config {
-                for root in local_paths {
-                    let config_path = root.join(".sweeper.toml");
-                    let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
-                        continue;
-                    };
-                    apply_clean_layer(
-                        &mut values,
-                        &config.clean,
-                        Some(context),
-                        &config_path.display().to_string(),
-                        true,
-                    );
-                }
+            for root in local_paths {
+                let config_path = root.join(".sweeper.toml");
+                let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
+                    continue;
+                };
+                apply_clean_layer(
+                    &mut values,
+                    &config.clean,
+                    Some(context),
+                    &config_path.display().to_string(),
+                    true,
+                );
             }
         }
 
