@@ -2,7 +2,6 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -195,10 +194,7 @@ fn resolve_restart_program(
 }
 
 fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .metadata()
-            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    path.is_file() && nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -888,6 +884,7 @@ fn output_result(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
     use std::rc::Rc;
 
     fn proc(argv: Vec<String>, cwd: Option<String>) -> ProcessInfo {
@@ -943,6 +940,42 @@ mod tests {
         );
         let err = build_restart_plan(&process).unwrap_err();
         assert!(err.contains("not available on the restart PATH"), "{err}");
+    }
+
+    #[test]
+    fn skips_path_candidate_current_user_cannot_execute() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        for directory in [&first, &second] {
+            let executable = directory.join("sweeper-custom-dev");
+            std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        }
+        let mut denied_permissions = first
+            .join("sweeper-custom-dev")
+            .metadata()
+            .unwrap()
+            .permissions();
+        denied_permissions.set_mode(0o011);
+        std::fs::set_permissions(first.join("sweeper-custom-dev"), denied_permissions).unwrap();
+        let mut allowed_permissions = second
+            .join("sweeper-custom-dev")
+            .metadata()
+            .unwrap()
+            .permissions();
+        allowed_permissions.set_mode(0o755);
+        std::fs::set_permissions(second.join("sweeper-custom-dev"), allowed_permissions).unwrap();
+        let path = OsString::from(format!("PATH={}:{}", first.display(), second.display()));
+        let environment = vec![split_environment_entry(&path).unwrap()];
+        let resolved = resolve_restart_program(
+            "sweeper-custom-dev",
+            &dir.path().to_string_lossy(),
+            &environment,
+        )
+        .unwrap();
+        assert_eq!(resolved, second.join("sweeper-custom-dev"));
     }
 
     #[test]
