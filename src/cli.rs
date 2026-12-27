@@ -28,6 +28,9 @@ pub enum SubCommand {
     Explain {
         target: String,
     },
+    Restart {
+        target: String,
+    },
     Disk {
         top: Option<usize>,
     },
@@ -78,7 +81,8 @@ sw                  TUI browser\n  \
 sw node             find by name\n  \
 sw :3000            find by port\n  \
 sw ports --json     machine-readable ports\n  \
-sw clean            review leftover candidates\n\n\
+sw clean            review leftover candidates\n  \
+sw restart :3000    restart a dev server after confirmation\n\n\
 After listing matches, confirm all or pick rows with 1-3, all, high, or q.\n\n\
 See docs/sw.1.md or README for full TUI keybindings.",
     after_help = crate::exit_code::EXIT_STATUS_HELP,
@@ -164,6 +168,11 @@ enum RawSub {
     /// Explain a PID, :port, or project before killing it
     Explain {
         /// PID, :port, or project name
+        target: String,
+    },
+    /// Safely restart a dev process by :port or project
+    Restart {
+        /// :port or project name
         target: String,
     },
     #[command(visible_alias = "d")]
@@ -326,6 +335,7 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             }),
             RawSub::Project { name } => Target::Sub(SubCommand::Project { name }),
             RawSub::Explain { target } => Target::Sub(SubCommand::Explain { target }),
+            RawSub::Restart { target } => Target::Sub(SubCommand::Restart { target }),
             RawSub::Disk { top } => Target::Sub(SubCommand::Disk { top }),
             RawSub::Cache => Target::Sub(SubCommand::Cache),
             RawSub::Docker => Target::Sub(SubCommand::Docker),

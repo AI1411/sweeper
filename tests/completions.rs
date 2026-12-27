@@ -16,6 +16,7 @@ fn bash_completion_contains_subcommands() {
         "history",
         "project",
         "explain",
+        "restart",
         "memory",
         "docker",
         "disk",
