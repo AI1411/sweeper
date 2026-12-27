@@ -152,6 +152,22 @@ fn subcommand_restart() {
 }
 
 #[test]
+fn subcommand_cache_clean() {
+    let cli = Cli::parse_from(["sw", "cache", "clean", "cargo", "npm"]);
+    assert_eq!(
+        cli.target,
+        Target::Sub(SubCommand::Cache {
+            action: Some(sweeper::cli::CacheAction::Clean {
+                providers: vec!["cargo".into(), "npm".into()]
+            })
+        })
+    );
+
+    let cli = Cli::parse_from(["sw", "cache"]);
+    assert_eq!(cli.target, Target::Sub(SubCommand::Cache { action: None }));
+}
+
+#[test]
 fn allow_other_users_flag_after_target() {
     let cli = Cli::parse_from(["sw", "node", "--allow-other-users"]);
     assert!(cli.allow_other_users);

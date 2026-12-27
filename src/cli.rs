@@ -34,7 +34,9 @@ pub enum SubCommand {
     Disk {
         top: Option<usize>,
     },
-    Cache,
+    Cache {
+        action: Option<CacheAction>,
+    },
     Docker,
     Memory {
         action: Option<MemoryAction>,
@@ -61,6 +63,11 @@ pub enum MemoryAction {
     Watch { interval: u64, containers: bool },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CacheAction {
+    Clean { providers: Vec<String> },
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "sw",
@@ -82,7 +89,8 @@ sw node             find by name\n  \
 sw :3000            find by port\n  \
 sw ports --json     machine-readable ports\n  \
 sw clean            review leftover candidates\n  \
-sw restart :3000    restart a dev server after confirmation\n\n\
+sw restart :3000    restart a dev server after confirmation\n  \
+sw cache clean --dry-run    preview cache cleanup\n\n\
 After listing matches, confirm all or pick rows with 1-3, all, high, or q.\n\n\
 See docs/sw.1.md or README for full TUI keybindings.",
     after_help = crate::exit_code::EXIT_STATUS_HELP,
@@ -181,7 +189,10 @@ enum RawSub {
         #[arg(long)]
         top: Option<usize>,
     },
-    Cache,
+    Cache {
+        #[command(subcommand)]
+        action: Option<RawCacheAction>,
+    },
     Docker,
     #[command(visible_alias = "m")]
     Memory {
@@ -223,6 +234,15 @@ enum RawSub {
         /// Only print the final line
         #[arg(long)]
         quiet: bool,
+    },
+}
+
+#[derive(Debug, ClapSubcommand)]
+enum RawCacheAction {
+    /// Clean provider caches after selection and confirmation
+    Clean {
+        /// Provider names to clean (for example: cargo npm pnpm)
+        providers: Vec<String>,
     },
 }
 
@@ -337,7 +357,11 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             RawSub::Explain { target } => Target::Sub(SubCommand::Explain { target }),
             RawSub::Restart { target } => Target::Sub(SubCommand::Restart { target }),
             RawSub::Disk { top } => Target::Sub(SubCommand::Disk { top }),
-            RawSub::Cache => Target::Sub(SubCommand::Cache),
+            RawSub::Cache { action } => Target::Sub(SubCommand::Cache {
+                action: action.map(|action| match action {
+                    RawCacheAction::Clean { providers } => CacheAction::Clean { providers },
+                }),
+            }),
             RawSub::Docker => Target::Sub(SubCommand::Docker),
             RawSub::Memory {
                 action,

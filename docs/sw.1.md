@@ -48,6 +48,12 @@ Read-only diagnostics for a PID, *:port*, or project before killing it. Shows co
 **restart** *target*
 Restart exactly one dev process selected by *:port* or project name. If several processes match, an interactive terminal can choose one; non-interactive use must select a unique port. Before confirmation, shows the original command, cwd, PID, ports, and signal policy. SIGTERM is always first; **--yes** never enables SIGKILL. The original argv and cwd must be identified confidently. After termination, Sweeper waits for the port to become free before spawning the original argv in the original cwd. **--dry-run** prints only the plan.
 
+**cache**
+Scan common npm, cargo, and pnpm cache locations.
+
+**cache clean** [*providers*]
+Clean selected provider caches by direct file deletion; provider-specific prune commands are not used in v1. Without provider names, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing files. Before deletion, Sweeper shows target paths and total estimated size and requires confirmation. Only built-in provider cache roots are eligible. Symlinked roots are skipped, and symlinks or unsupported file types inside a cache are left in place. **--yes** is required for unattended deletion and never skips these safety checks.
+
 ## OPTIONS
 
 **--force**  
@@ -57,13 +63,13 @@ Allow SIGKILL when SIGTERM is insufficient.
 Include descendant processes (children first).
 
 **--dry-run**  
-Show kill or restart targets without sending signals. Works when stdin is not a terminal.
+Show kill, restart, or cache-clean targets without changing anything. Works when stdin is not a terminal.
 
 **--yes**  
-Confirm a proposed kill, restart, or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
+Confirm a proposed kill, restart, cache deletion, or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
 
 **--json**  
-Emit JSON on listing and diagnostic commands, including **explain** (colors disabled).
+Emit JSON on listing, diagnostic, and cache-clean commands, including **explain** (colors disabled).
 
 **--allow-other-users**  
 Allow killing processes owned by another user. Required when **sw** is run as root and the target belongs to someone else.

@@ -21,6 +21,51 @@ pub struct CacheScanResult {
     pub scan_duration_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheProviderSpec {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl CacheProviderSpec {
+    pub fn direct_delete_method(&self) -> &'static str {
+        "direct file deletion"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheCleanStatus {
+    Deleted,
+    Partial,
+    Skipped,
+    Failed,
+}
+
+impl CacheCleanStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deleted => "deleted",
+            Self::Partial => "partial",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheCleanResult {
+    pub name: String,
+    pub path: PathBuf,
+    pub method: String,
+    pub status: CacheCleanStatus,
+    pub size_before_bytes: u64,
+    pub size_after_bytes: u64,
+    pub freed_bytes: u64,
+    pub skipped_count: usize,
+    pub skipped_samples: Vec<String>,
+    pub errors: Vec<String>,
+}
+
 const SCAN_CACHE_TTL: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,20 +91,68 @@ pub fn collect_caches_scanned() -> CacheScanResult {
         return cached;
     }
 
-    eprintln!("Scanning dev caches…");
-    let start = Instant::now();
-    let mut entries: Vec<CacheEntry> = cache_providers().into_iter().flatten().collect();
-    entries.sort_by_key(|e| std::cmp::Reverse(e.size_bytes));
-    let result = CacheScanResult {
-        scan_duration_ms: start.elapsed().as_millis() as u64,
-        entries,
-    };
+    let result = collect_caches_fresh();
     store_cached_scan(&result);
     result
 }
 
+pub fn collect_caches_fresh() -> CacheScanResult {
+    eprintln!("Scanning dev caches…");
+    let start = Instant::now();
+    let mut entries: Vec<CacheEntry> = cache_providers().into_iter().flatten().collect();
+    entries.sort_by_key(|e| std::cmp::Reverse(e.size_bytes));
+    CacheScanResult {
+        scan_duration_ms: start.elapsed().as_millis() as u64,
+        entries,
+    }
+}
+
+pub fn invalidate_scan_cache() {
+    if let Some(path) = scan_cache_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn cache_providers() -> Vec<Option<CacheEntry>> {
-    vec![npm_cache(), cargo_cache(), pnpm_cache()]
+    cache_provider_specs()
+        .into_iter()
+        .map(|spec| {
+            if spec.path.exists() {
+                Some(cache_entry(&spec.name, spec.path))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn cache_provider_specs() -> Vec<CacheProviderSpec> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    cache_provider_specs_for_home(&home)
+}
+
+fn cache_provider_specs_for_home(home: &Path) -> Vec<CacheProviderSpec> {
+    let pnpm = if cfg!(target_os = "macos") {
+        home.join("Library/Caches/pnpm")
+    } else {
+        home.join(".local/share/pnpm/store")
+    };
+    vec![
+        CacheProviderSpec {
+            name: "npm".into(),
+            path: home.join(".npm"),
+        },
+        CacheProviderSpec {
+            name: "cargo".into(),
+            path: home.join(".cargo/registry"),
+        },
+        CacheProviderSpec {
+            name: "pnpm".into(),
+            path: pnpm,
+        },
+    ]
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -175,35 +268,144 @@ fn cache_entry(name: &str, path: PathBuf) -> CacheEntry {
     }
 }
 
-fn npm_cache() -> Option<CacheEntry> {
-    let home = home_dir()?;
-    let path = home.join(".npm");
-    if !path.exists() {
-        return None;
+pub fn clean_cache_entry(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> CacheCleanResult {
+    let method = specs
+        .iter()
+        .find(|spec| spec.name == entry.name)
+        .map(|spec| spec.direct_delete_method())
+        .unwrap_or("direct file deletion")
+        .to_string();
+    let size_before_bytes = dir_size(&entry.path);
+    let invalid_reason = validate_clean_root(entry, specs);
+    let mut stats = CleanStats::default();
+    if invalid_reason.is_none() {
+        remove_cache_contents(&entry.path, &mut stats);
+    } else if let Some(reason) = invalid_reason.as_deref() {
+        record_skip(&mut stats, &entry.path, reason);
     }
-    Some(cache_entry("npm", path))
-}
-
-fn cargo_cache() -> Option<CacheEntry> {
-    let home = home_dir()?;
-    let path = home.join(".cargo/registry");
-    if !path.exists() {
-        return None;
-    }
-    Some(cache_entry("cargo", path))
-}
-
-fn pnpm_cache() -> Option<CacheEntry> {
-    let home = home_dir()?;
-    let path = if cfg!(target_os = "macos") {
-        home.join("Library/Caches/pnpm")
+    let size_after_bytes = dir_size(&entry.path);
+    let freed_bytes = size_before_bytes.saturating_sub(size_after_bytes);
+    let status = if invalid_reason.is_some() {
+        CacheCleanStatus::Skipped
+    } else if !stats.errors.is_empty() && freed_bytes == 0 {
+        CacheCleanStatus::Failed
+    } else if !stats.errors.is_empty() || stats.skipped_count > 0 {
+        CacheCleanStatus::Partial
     } else {
-        home.join(".local/share/pnpm/store")
+        CacheCleanStatus::Deleted
     };
-    if !path.exists() {
-        return None;
+    CacheCleanResult {
+        name: entry.name.clone(),
+        path: entry.path.clone(),
+        method,
+        status,
+        size_before_bytes,
+        size_after_bytes,
+        freed_bytes,
+        skipped_count: stats.skipped_count,
+        skipped_samples: stats.skipped_samples,
+        errors: stats.errors,
     }
-    Some(cache_entry("pnpm", path))
+}
+
+fn validate_clean_root(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> Option<String> {
+    let allowed = specs
+        .iter()
+        .any(|spec| spec.name == entry.name && spec.path == entry.path);
+    if !allowed {
+        return Some("path is not an allowlisted cache root for this provider".into());
+    }
+    let metadata = match fs::symlink_metadata(&entry.path) {
+        Ok(metadata) => metadata,
+        Err(_) => return Some("cache root no longer exists".into()),
+    };
+    if metadata.file_type().is_symlink() {
+        return Some("cache root is a symbolic link".into());
+    }
+    if !metadata.is_dir() {
+        return Some("cache root is not a directory".into());
+    }
+    None
+}
+
+#[derive(Default)]
+struct CleanStats {
+    skipped_count: usize,
+    skipped_samples: Vec<String>,
+    errors: Vec<String>,
+}
+
+fn record_skip(stats: &mut CleanStats, path: &Path, reason: &str) {
+    stats.skipped_count += 1;
+    if stats.skipped_samples.len() < 10 {
+        stats
+            .skipped_samples
+            .push(format!("{} ({reason})", path.display()));
+    }
+}
+
+fn record_error(stats: &mut CleanStats, path: &Path, error: &std::io::Error) {
+    if stats.errors.len() < 10 {
+        stats.errors.push(format!("{}: {error}", path.display()));
+    }
+}
+
+fn remove_cache_contents(root: &Path, stats: &mut CleanStats) {
+    remove_dir_contents(root, stats);
+}
+
+fn remove_dir_contents(dir: &Path, stats: &mut CleanStats) -> bool {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            record_error(stats, dir, &error);
+            return false;
+        }
+    };
+    let mut complete = true;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                record_error(stats, dir, &error);
+                complete = false;
+                continue;
+            }
+        };
+        let path = entry.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                record_error(stats, &path, &error);
+                complete = false;
+                continue;
+            }
+        };
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() {
+            record_skip(stats, &path, "symbolic link");
+            complete = false;
+        } else if file_type.is_dir() {
+            let children_removed = remove_dir_contents(&path, stats);
+            if children_removed {
+                if let Err(error) = fs::remove_dir(&path) {
+                    record_error(stats, &path, &error);
+                    complete = false;
+                }
+            } else {
+                complete = false;
+            }
+        } else if file_type.is_file() {
+            if let Err(error) = fs::remove_file(&path) {
+                record_error(stats, &path, &error);
+                complete = false;
+            }
+        } else {
+            record_skip(stats, &path, "unsupported file type");
+            complete = false;
+        }
+    }
+    complete
 }
 
 pub fn format_cache_report(entries: &[CacheEntry]) -> String {
