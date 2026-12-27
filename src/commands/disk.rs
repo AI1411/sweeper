@@ -444,24 +444,12 @@ fn unused_anonymous_volumes() -> Option<Vec<String>> {
 
 fn choose_prune_categories(reader: &mut dyn BufRead) -> std::io::Result<Vec<DiskPruneCategory>> {
     print!(
-        "Prune which categories? (1-4, q) {} ",
+        "Prune which categories? (1-4, all, q) {} ",
         style::dim("[1,2,...]")
     );
     std::io::stdout().flush()?;
     let mut input = String::new();
     reader.read_line(&mut input)?;
-    if matches!(
-        input.trim().to_ascii_lowercase().as_str(),
-        "all" | "a" | "*"
-    ) {
-        println!(
-            "{}",
-            style::warn(
-                "Invalid selection: select categories explicitly; volumes are destructive."
-            )
-        );
-        return Ok(Vec::new());
-    }
     let total = DiskPruneCategory::all().len();
     match parse_selection(&input, total, ParseHigh::None) {
         Some(indices) => Ok(indices
@@ -793,10 +781,11 @@ Containers      5         2         1.2GB     800MB (66%)
             assert_ne!(category.prune_args()[0], "system");
         }
     }
+
     #[test]
-    fn interactive_all_is_rejected_because_it_would_include_volumes() {
+    fn interactive_all_is_an_explicit_choice() {
         let mut input = std::io::Cursor::new("all\n");
         let categories = choose_prune_categories(&mut input).unwrap();
-        assert!(categories.is_empty());
+        assert_eq!(categories, DiskPruneCategory::all());
     }
 }
