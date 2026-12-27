@@ -42,6 +42,9 @@ Show kill history. **--last** prints one entry.
 **project** (**proj**)  
 List inferred projects from cwd/command. **sw project** *name* inspects or kills a project.
 
+**explain** *target*
+Read-only diagnostics for a PID, *:port*, or project before killing it. Shows command, cwd, parent chain, ports, CPU, memory, age, inferred project/workspace/session, safety status, and current **clean** confidence/reasons when applicable. It never sends signals. Multiple matching projects are listed without selection.
+
 ## OPTIONS
 
 **--force**  
@@ -57,7 +60,7 @@ Show kill targets without sending signals. Works when stdin is not a terminal.
 Confirm a proposed kill or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
 
 **--json**  
-Emit JSON on **ports**, **clean**, **project**, and **history** (colors disabled).
+Emit JSON on listing and diagnostic commands, including **explain** (colors disabled).
 
 **--allow-other-users**  
 Allow killing processes owned by another user. Required when **sw** is run as root and the target belongs to someone else.

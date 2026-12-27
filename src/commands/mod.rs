@@ -5,6 +5,7 @@ pub mod confirm;
 pub mod disk;
 pub mod docker;
 pub mod doctor;
+pub mod explain;
 pub mod history;
 pub mod memory;
 pub mod name;

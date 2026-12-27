@@ -131,6 +131,78 @@ pub struct ProjectJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ExplainProjectJson {
+    pub name: String,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compose_project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev_script: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExplainProcessRefJson {
+    pub pid: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExplainSafetyJson {
+    pub protected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_uid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owned_by_current_user: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kill_blocker: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExplainCleanJson {
+    pub confidence: String,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExplainProcessJson {
+    pub pid: u32,
+    pub ppid: u32,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub cpu: f32,
+    pub memory_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_secs: Option<u64>,
+    pub ports: Vec<u16>,
+    pub parent_chain: Vec<ExplainProcessRefJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ExplainProjectJson>,
+    pub safety: ExplainSafetyJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clean: Option<ExplainCleanJson>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExplainJson {
+    pub query: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ExplainProjectJson>,
+    pub processes: Vec<ExplainProcessJson>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct HistoryJson {
     pub time: String,
     pub pid: u32,

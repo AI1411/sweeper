@@ -1,7 +1,7 @@
 use sweeper::cli::{Cli, SubCommand, Target};
 use sweeper::commands::{
-    cache, clean, completions, disk, docker, doctor, history, memory, name, port, ports_list,
-    project, top, watch,
+    cache, clean, completions, disk, docker, doctor, explain, history, memory, name, port,
+    ports_list, project, top, watch,
 };
 use sweeper::json_output;
 use sweeper::memory::MemorySort;
@@ -69,6 +69,9 @@ fn run() -> anyhow::Result<()> {
         })?,
         Target::Sub(SubCommand::Project { name }) => {
             project::run_project(name, force, dry_run, json, allow_other_users, assume_yes)?
+        }
+        Target::Sub(SubCommand::Explain { target }) => {
+            explain::run_explain(&target, json, allow_other_users)?
         }
         Target::Sub(SubCommand::Disk { top }) => disk::run_disk(top, json)?,
         Target::Sub(SubCommand::Cache) => cache::run_cache(json)?,

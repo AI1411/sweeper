@@ -15,6 +15,7 @@ fn bash_completion_contains_subcommands() {
         "clean",
         "history",
         "project",
+        "explain",
         "memory",
         "docker",
         "disk",
