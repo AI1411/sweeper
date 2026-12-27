@@ -242,3 +242,37 @@ fn cache_clean_rejects_symlinked_provider_env_path() {
     assert!(stdout.contains("path indirection"));
     assert!(registry.join("cache.bin").exists());
 }
+
+#[test]
+fn cache_clean_accepts_pnpm_env_paths_through_home_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let actual_home = dir.path().join("actual-home");
+    let pnpm_home = actual_home.join(".local/share/pnpm");
+    let store = pnpm_home.join("store");
+    let metadata = actual_home.join(".cache/pnpm");
+    fs::create_dir_all(&store).unwrap();
+    fs::create_dir_all(&metadata).unwrap();
+    fs::write(store.join("package.bin"), b"store").unwrap();
+    fs::write(metadata.join("metadata.bin"), b"meta").unwrap();
+    let alias_home = dir.path().join("alias-home");
+    std::os::unix::fs::symlink(&actual_home, &alias_home).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["cache", "clean", "pnpm", "--dry-run", "--json"])
+        .env("HOME", &alias_home)
+        .env("PNPM_HOME", alias_home.join(".local/share/pnpm"))
+        .env("XDG_CACHE_HOME", alias_home.join(".cache"))
+        .env_remove("CARGO_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .expect("run sw");
+    assert!(output.status.success());
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("valid json");
+    let pnpm_candidates = json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|candidate| candidate["name"] == "pnpm")
+        .count();
+    assert_eq!(pnpm_candidates, 2);
+}

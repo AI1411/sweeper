@@ -127,21 +127,23 @@ fn cache_providers() -> Vec<Option<CacheEntry>> {
 }
 
 pub fn cache_provider_specs() -> Vec<CacheProviderSpec> {
-    let Some(home) = home_dir() else {
+    let Some(configured_home) = home_dir() else {
         return Vec::new();
     };
-    let home = home.canonicalize().unwrap_or(home);
-    cache_provider_specs_for_home(&home)
+    let home = configured_home
+        .canonicalize()
+        .unwrap_or_else(|_| configured_home.clone());
+    cache_provider_specs_for_home(&home, &configured_home)
 }
 
-fn cache_provider_specs_for_home(home: &Path) -> Vec<CacheProviderSpec> {
-    let default_cargo_home = home.join(".cargo");
-    let cargo_home =
-        home_alias_env_path("CARGO_HOME", &default_cargo_home).unwrap_or(default_cargo_home);
-    let pnpm_store = absolute_env_path("PNPM_HOME")
+fn cache_provider_specs_for_home(home: &Path, configured_home: &Path) -> Vec<CacheProviderSpec> {
+    let cargo_home = provider_env_path("CARGO_HOME", home, configured_home)
+        .unwrap_or_else(|| home.join(".cargo"));
+    let pnpm_store = provider_env_path("PNPM_HOME", home, configured_home)
         .map(|pnpm_home| pnpm_home.join("store"))
         .or_else(|| {
-            absolute_env_path("XDG_DATA_HOME").map(|data_home| data_home.join("pnpm/store"))
+            provider_env_path("XDG_DATA_HOME", home, configured_home)
+                .map(|data_home| data_home.join("pnpm/store"))
         })
         .unwrap_or_else(|| {
             if cfg!(target_os = "macos") {
@@ -150,7 +152,7 @@ fn cache_provider_specs_for_home(home: &Path) -> Vec<CacheProviderSpec> {
                 home.join(".local/share/pnpm/store")
             }
         });
-    let pnpm_cache = absolute_env_path("XDG_CACHE_HOME")
+    let pnpm_cache = provider_env_path("XDG_CACHE_HOME", home, configured_home)
         .map(|cache_home| cache_home.join("pnpm"))
         .unwrap_or_else(|| {
             if cfg!(target_os = "macos") {
@@ -192,12 +194,12 @@ fn absolute_env_path(name: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-fn home_alias_env_path(name: &str, default_path: &Path) -> Option<PathBuf> {
+fn provider_env_path(name: &str, home: &Path, configured_home: &Path) -> Option<PathBuf> {
     let path = absolute_env_path(name)?;
-    let configured = path.canonicalize().ok();
-    let default = default_path.canonicalize().ok();
-    if configured.is_some() && configured == default {
-        return Some(default_path.to_path_buf());
+    if configured_home != home {
+        if let Ok(suffix) = path.strip_prefix(configured_home) {
+            return Some(home.join(suffix));
+        }
     }
     Some(path)
 }
