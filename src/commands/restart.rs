@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::commands::confirm::confirm_read;
 use crate::commands::select::{parse_selection, ParseHigh};
 use crate::kill_flow::{self, ForcePrompt, KillUi, PlannedKill};
+use crate::process::guard::KillGuard;
 use crate::process::kill::KillOutcome;
 use crate::process::list::list_processes;
 use crate::process::ports::{clear_port_cache, listening_ports, merge_ports, pids_for_port};
@@ -402,24 +403,15 @@ pub fn run_restart(
         }
     };
 
+    if let Err(reason) = ensure_restart_owner(&process) {
+        output_unrestartable(&query, &process, dry_run, force, reason, json)?;
+        return crate::exit_code::finish(crate::exit_code::INCOMPLETE);
+    }
+
     let plan = match build_restart_plan(&process) {
         Ok(plan) => plan,
         Err(reason) => {
-            let error = format!("cannot restart safely: {reason}; no signal was sent");
-            output_result(
-                &query,
-                &process,
-                None,
-                dry_run,
-                force,
-                RestartExecution {
-                    status: RestartStatus::Unrestartable,
-                    kill_outcome: None,
-                    new_pid: None,
-                    error: Some(error.clone()),
-                },
-                json,
-            )?;
+            output_unrestartable(&query, &process, dry_run, force, reason, json)?;
             return crate::exit_code::finish(crate::exit_code::INCOMPLETE);
         }
     };
@@ -481,6 +473,43 @@ pub fn run_restart(
             crate::exit_code::finish(crate::exit_code::INCOMPLETE)
         }
     }
+}
+
+fn ensure_restart_owner(process: &ProcessInfo) -> Result<(), String> {
+    let guard = KillGuard::live(false);
+    match guard.owner(process.pid) {
+        Some(owner) if owner == guard.current_uid => Ok(()),
+        Some(_) => Err(
+            "processes owned by another user cannot be restarted because their code would run as the current user"
+                .into(),
+        ),
+        None => Err("process owner is unavailable, so restart ownership cannot be verified".into()),
+    }
+}
+
+fn output_unrestartable(
+    query: &RestartQuery,
+    process: &ProcessInfo,
+    dry_run: bool,
+    force: bool,
+    reason: String,
+    json: bool,
+) -> anyhow::Result<()> {
+    let error = format!("cannot restart safely: {reason}; no signal was sent");
+    output_result(
+        query,
+        process,
+        None,
+        dry_run,
+        force,
+        RestartExecution {
+            status: RestartStatus::Unrestartable,
+            kill_outcome: None,
+            new_pid: None,
+            error: Some(error),
+        },
+        json,
+    )
 }
 
 enum RestartResolution {
