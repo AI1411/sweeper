@@ -35,6 +35,8 @@ pub struct CompiledCleanRules {
 pub struct ProjectRuleContext {
     pub name: String,
     pub path: PathBuf,
+    pub additional_names: Vec<String>,
+    pub additional_paths: Vec<PathBuf>,
     pub workspace_root: Option<PathBuf>,
     pub workspace_name: Option<String>,
     pub package_relative_path: Option<String>,
@@ -347,6 +349,8 @@ pub fn infer_project_rule_context(proc: &ProcessInfo) -> Option<ProjectRuleConte
     let (inferred_name, path) = infer_project(proc)?;
     let inferred_path = PathBuf::from(path);
     let workspace = infer_workspace_package(&inferred_path.to_string_lossy());
+    let mut additional_names = Vec::new();
+    let mut additional_paths = Vec::new();
     let (name, path, workspace_root, workspace_name, package_relative_path) =
         if let Some(workspace) = workspace {
             let root = workspace.workspace_root;
@@ -368,8 +372,14 @@ pub fn infer_project_rule_context(proc: &ProcessInfo) -> Option<ProjectRuleConte
             let name = match (workspace_name.as_deref(), relative.as_deref()) {
                 (Some(workspace), Some(relative)) => format!("{workspace}/{relative}"),
                 (Some(workspace), None) => workspace.to_string(),
-                _ => inferred_name,
+                _ => inferred_name.clone(),
             };
+            if inferred_name != name {
+                additional_names.push(inferred_name);
+            }
+            if inferred_path != path {
+                additional_paths.push(inferred_path.clone());
+            }
             (name, path, Some(root), workspace_name, relative)
         } else {
             (inferred_name, inferred_path.clone(), None, None, None)
@@ -377,6 +387,8 @@ pub fn infer_project_rule_context(proc: &ProcessInfo) -> Option<ProjectRuleConte
     Some(ProjectRuleContext {
         name,
         path,
+        additional_names,
+        additional_paths,
         workspace_root,
         workspace_name,
         package_relative_path,
@@ -404,19 +416,16 @@ pub fn project_rule_matches(rule_project: &str, context: &ProjectRuleContext) ->
     if rule.is_empty() {
         return false;
     }
-    if rule == context.name || rule == context.path.to_string_lossy() {
+    if rule == context.name || context.additional_names.iter().any(|name| rule == name) {
         return true;
     }
-    let rule_path = Path::new(rule);
-    if rule_path.is_absolute() {
-        if rule_path == context.path {
-            return true;
-        }
-        if let (Ok(rule_canonical), Ok(context_canonical)) =
-            (rule_path.canonicalize(), context.path.canonicalize())
-        {
-            return rule_canonical == context_canonical;
-        }
+    if rule_matches_path(rule, &context.path)
+        || context
+            .additional_paths
+            .iter()
+            .any(|path| rule_matches_path(rule, path))
+    {
+        return true;
     }
     if context
         .package_relative_path
@@ -437,6 +446,25 @@ pub fn project_rule_matches(rule_project: &str, context: &ProjectRuleContext) ->
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| rule == name)
+}
+
+fn rule_matches_path(rule: &str, path: &Path) -> bool {
+    if rule == path.to_string_lossy() {
+        return true;
+    }
+    let rule_path = Path::new(rule);
+    if !rule_path.is_absolute() {
+        return false;
+    }
+    if rule_path == path {
+        return true;
+    }
+    if let (Ok(rule_canonical), Ok(path_canonical)) =
+        (rule_path.canonicalize(), path.canonicalize())
+    {
+        return rule_canonical == path_canonical;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -635,11 +663,31 @@ mod tests {
     }
 
     #[test]
+    fn workspace_nested_cwd_matches_original_project_name_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("my-monorepo");
+        let package = root.join("api");
+        let nested = package.join("src");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(root.join("pnpm-workspace.yaml"), "packages:\n  - api\n").unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"my-monorepo"}"#).unwrap();
+        fs::write(package.join("package.json"), "{}").unwrap();
+        let proc = proc_with_cwd(10, "node", None, nested.to_str().unwrap());
+        let (displayed_name, displayed_path) = infer_project(&proc).unwrap();
+        let context = infer_project_rule_context(&proc).unwrap();
+        assert_eq!(displayed_name, "my-monorepo/api/src");
+        assert!(project_rule_matches(&displayed_name, &context));
+        assert!(project_rule_matches(&displayed_path, &context));
+    }
+
+    #[test]
     fn project_rule_matches_absolute_path() {
         let (_dir, root) = project_fixture();
         let context = ProjectRuleContext {
             name: "repo".into(),
             path: root.clone(),
+            additional_names: Vec::new(),
+            additional_paths: Vec::new(),
             workspace_root: None,
             workspace_name: None,
             package_relative_path: None,

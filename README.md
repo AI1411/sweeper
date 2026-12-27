@@ -125,7 +125,7 @@ stale_after_minutes = 360
 
 `exclude_processes` matches the process name case-insensitively; `exclude_commands` matches command-line text case-insensitively. `never_stale = true` suppresses only the stale-server reason for matching processes. `stale_after_minutes` replaces the default stale-server threshold; it does not suppress orphan, idle-listener, or build-watchdog reasons. `stale_after_minutes` must be greater than zero, empty patterns are rejected, and unknown TOML fields are configuration errors.
 
-A `project` rule matches the inferred project display name, workspace/package relative path, project directory basename, workspace name, or absolute project path. For example, `my-monorepo/api`, `api`, and the absolute path can all select the `api` package depending on how specific the rule should be.
+A `project` rule matches the inferred project display name, workspace/package relative path, project directory basename, workspace name, or absolute project path. In a monorepo it also matches the name and path shown by `sw project` for a process started in a nested package directory. For example, `my-monorepo/api`, `api`, and the absolute path can all select the `api` package depending on how specific the rule should be.
 
 Precedence is user configuration first, then workspace-root `.sweeper.toml`, then package/project `.sweeper.toml`. Within each file, base `[clean]` settings apply before matching `[[clean.project_rules]]`. Process and command exclusions are additive. Scalar stale settings are overwritten by the more-local layer, and a project-local `never_stale = false` can re-enable stale detection after a broader `never_stale = true`.
 

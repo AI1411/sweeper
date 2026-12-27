@@ -76,7 +76,7 @@ project = "my-monorepo/web"
 stale_after_minutes = 360
 ```
 
-**exclude_processes** matches process names case-insensitively and **exclude_commands** matches command-line text case-insensitively. **never_stale** suppresses only stale-server detection; **stale_after_minutes** replaces the stale threshold and does not suppress orphan, idle-listener, or build-watchdog reasons. A project rule matches the inferred project display name, package relative path, project basename, workspace name, or absolute path.
+**exclude_processes** matches process names case-insensitively and **exclude_commands** matches command-line text case-insensitively. **never_stale** suppresses only stale-server detection; **stale_after_minutes** replaces the stale threshold and does not suppress orphan, idle-listener, or build-watchdog reasons. A project rule matches the inferred project display name, package relative path, project basename, workspace name, or absolute path. In a monorepo it also matches the name and path shown by **sw project** for a process started in a nested package directory.
 
 Precedence is user configuration, then workspace-root configuration, then package/project configuration. Within a file, base **[clean]** settings apply before matching **[[clean.project_rules]]**. Exclusions are additive. Scalar stale settings from more-local layers overwrite broader settings, and **never_stale = false** can re-enable stale detection locally.
 
