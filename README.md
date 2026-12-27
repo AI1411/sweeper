@@ -57,6 +57,7 @@ sw h --last     # most recent kill
 sw project      # list inferred projects
 sw project app  # inspect / kill a project
 sw explain :3000 # inspect before killing
+sw restart :3000 # confirm, stop, and restart a dev server
 sw watch :3000  # wait until a port is listening
 sw m            # OrbStack / Docker memory overview
 sw doctor       # diagnose setup
@@ -75,6 +76,7 @@ sw doctor       # diagnose setup
 | `sw history` | `h` | Kill history (`--last`, `--project`, `--since`, `--limit`) |
 | `sw project` | `proj` | List inferred projects; `sw project <name>` to inspect / kill |
 | `sw explain <pid\|:port\|project>` | — | Read-only diagnostic context before killing |
+| `sw restart <:port\|project>` | — | SIGTERM, wait for the port, then restart with original cwd/command |
 | `sw memory` | `m` | OrbStack / Docker memory overview (`reclaim`, `watch` subcommands) |
 | `sw docker` | — | Combined Docker / OrbStack memory + disk overview |
 | `sw disk` | `d` | Docker disk usage (`--top N` to limit rows) |
@@ -90,19 +92,21 @@ sw doctor       # diagnose setup
 - **Targets**: One process name (`sw node`) or one or more ports (`sw :3000`, `sw :3000 :3001`, `:3000-3010`). A name together with a port, or more than one name, is a usage error (exit 2). Extra targets are not dropped.
 - **`sw clean`**: `--exclude <pattern>` skips candidates whose name or PID contains the pattern (repeatable). Also honors `SWEEPER_CLEAN_EXCLUDE` (comma-separated) and the user `config.toml` (`clean.exclude`) — see platform paths above.
 - **`sw explain`**: Read-only inspection of a PID, `:port`, or project. Shows command, cwd, parent chain, ports, CPU, memory, age, inferred project/workspace/session, safety status, and the current `clean` confidence/reasons when applicable. It never sends signals. If several projects match, it lists them and asks for a more specific query.
+- **`sw restart`**: Restarts exactly one dev process selected by `:port` or project name. It shows command, cwd, PID, ports, and signal policy before confirmation; `--dry-run` only prints that plan. SIGTERM is always first, and `--yes` never enables SIGKILL. If the original argv or cwd cannot be identified confidently, nothing is signaled. When several processes match, an interactive terminal can choose one; non-interactive use must select a unique `:port`.
 - **`sw project`**: Recognizes monorepo workspaces (`pnpm-workspace.yaml`, npm `workspaces`, `turbo.json`, `nx.json`) and shows tmux/screen session labels when detected. Different git worktree paths appear as separate groups. Remote/nested tmux sessions may not resolve a session name.
 - **`sw memory`**: `sw memory reclaim` reclaims OrbStack VM memory (confirmation required). `sw memory watch` streams usage (`--interval`, `--containers`). Show mode supports `--sort`, `--warn-above`, and `--leaks`.
 - **`sw watch`**: `sw watch :3000` waits until a process listens. Use `--free` or `--until free` to wait until released. `--interval` defaults to 1s (minimum 0.5s). Distinct from `sw memory watch`.
 
 ### Scripting with JSON
 
-`--json` works on `ports`, `top`, `clean`, `project`, `explain`, `history`, `memory`, `docker`, `disk`, and `cache`:
+`--json` works on `ports`, `top`, `clean`, `project`, `explain`, `restart`, `history`, `memory`, `docker`, `disk`, and `cache`:
 
 ```bash
 sw ports --json | jq '.[] | select(.port == 3000)'
 sw clean --json | jq '.candidates[].pid'
 sw project --json | jq '.[].name'
 sw explain :3000 --json | jq '.processes[0].safety'
+sw restart :3000 --dry-run --json | jq '.command'
 sw history --json | jq '.[-1].pid'
 sw memory --json | jq '.system'
 sw cache --json | jq '.entries[].name'
@@ -184,9 +188,9 @@ CPU and memory refresh automatically every 2 seconds in the process view (ports 
 - `sw clean` skips active dev servers; it flags orphans, stale/idle listeners, and zombies.
 - `sw clean` sorts candidates by confidence (`high` → `medium` → `low`), then score.
 - Confirmations are read only from a terminal. Piped input such as `yes | sw node` is refused: no signal is sent, and the command exits with an error.
-- Unattended kills and memory reclaim need an explicit `--yes`. `--yes` confirms the proposed set for `sw <name>`, `sw :<port>`, `sw clean`, and `sw project <name>`, and it confirms `sw memory reclaim`. It does not send SIGKILL; pass `--force` for that. A follow-up `Force kill?` prompt is declined when stdin is not a terminal.
+- Unattended kills, restarts, and memory reclaim need an explicit `--yes`. `--yes` confirms the proposed set for `sw <name>`, `sw :<port>`, `sw clean`, `sw project <name>`, and `sw restart`, and it confirms `sw memory reclaim`. It does not send SIGKILL; pass `--force` for that. A follow-up `Force kill?` prompt is declined when stdin is not a terminal.
 - `sw top` still needs a terminal to pick a rank or PID. `sw top --dry-run` and `sw top --json` list without a prompt.
-- `--dry-run` and listing commands (`ports`, `history`, `project`, `explain`, `clean --json`, `clean --dry-run`, and the other read-only commands) work when stdin is not a terminal.
+- `--dry-run` and listing commands (`ports`, `history`, `project`, `explain`, `restart --dry-run`, `clean --json`, `clean --dry-run`, and the other read-only commands) work when stdin is not a terminal.
 - After kills, Sweeper prints an **estimated** memory freed total from the pre-kill snapshot (not proof of OS reclaim).
 
 ## Protected processes

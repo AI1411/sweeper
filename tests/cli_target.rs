@@ -139,6 +139,19 @@ fn subcommand_explain() {
 }
 
 #[test]
+fn subcommand_restart() {
+    for target in [":3000", "my-app"] {
+        let cli = Cli::parse_from(["sw", "restart", target]);
+        assert_eq!(
+            cli.target,
+            Target::Sub(SubCommand::Restart {
+                target: target.into()
+            })
+        );
+    }
+}
+
+#[test]
 fn allow_other_users_flag_after_target() {
     let cli = Cli::parse_from(["sw", "node", "--allow-other-users"]);
     assert!(cli.allow_other_users);

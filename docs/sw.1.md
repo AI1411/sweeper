@@ -45,6 +45,9 @@ List inferred projects from cwd/command. **sw project** *name* inspects or kills
 **explain** *target*
 Read-only diagnostics for a PID, *:port*, or project before killing it. Shows command, cwd, parent chain, ports, CPU, memory, age, inferred project/workspace/session, safety status, and current **clean** confidence/reasons when applicable. It never sends signals. Multiple matching projects are listed without selection.
 
+**restart** *target*
+Restart exactly one dev process selected by *:port* or project name. If several processes match, an interactive terminal can choose one; non-interactive use must select a unique port. Before confirmation, shows the original command, cwd, PID, ports, and signal policy. SIGTERM is always first; **--yes** never enables SIGKILL. The original argv and cwd must be identified confidently. After termination, Sweeper waits for the port to become free before spawning the original argv in the original cwd. **--dry-run** prints only the plan.
+
 ## OPTIONS
 
 **--force**  
@@ -54,10 +57,10 @@ Allow SIGKILL when SIGTERM is insufficient.
 Include descendant processes (children first).
 
 **--dry-run**  
-Show kill targets without sending signals. Works when stdin is not a terminal.
+Show kill or restart targets without sending signals. Works when stdin is not a terminal.
 
 **--yes**  
-Confirm a proposed kill or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
+Confirm a proposed kill, restart, or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
 
 **--json**  
 Emit JSON on listing and diagnostic commands, including **explain** (colors disabled).
