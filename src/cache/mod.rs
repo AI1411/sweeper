@@ -3,7 +3,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use directories::{ProjectDirs, UserDirs};
+use nix::dir::Dir;
+use nix::fcntl::{AtFlags, OFlag};
+use nix::sys::stat::{fstat, fstatat, Mode, SFlag};
+use nix::unistd::{unlinkat, UnlinkatFlags};
 use serde::{Deserialize, Serialize};
+use std::ffi::CString;
+use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 
 use crate::external::{self, Tool};
 
@@ -324,25 +332,27 @@ pub fn clean_cache_entry(entry: &CacheEntry, specs: &[CacheProviderSpec]) -> Cac
         .map(|spec| spec.direct_delete_method())
         .unwrap_or("direct file deletion")
         .to_string();
-    let invalid_reason = validate_clean_root(entry, specs);
-    let size_before_bytes = if invalid_reason.is_none() {
-        dir_size(&entry.path)
-    } else {
+    let validation = validate_clean_root_metadata(entry, specs);
+    let root_invalid = validation.is_err();
+    let size_before_bytes = if root_invalid {
         0
+    } else {
+        dir_size(&entry.path)
     };
     let mut stats = CleanStats::default();
-    if invalid_reason.is_none() {
-        remove_cache_contents(&entry.path, &mut stats);
-    } else if let Some(reason) = invalid_reason.as_deref() {
-        record_skip(&mut stats, &entry.path, reason);
+    match validation {
+        Ok(metadata) => remove_cache_contents(&entry.path, &metadata, &mut stats),
+        Err(reason) => record_skip(&mut stats, &entry.path, &reason),
     }
-    let size_after_bytes = if invalid_reason.is_none() {
+    let size_after_bytes = if root_invalid {
+        size_before_bytes
+    } else if validate_clean_root_metadata(entry, specs).is_ok() {
         dir_size(&entry.path)
     } else {
         size_before_bytes
     };
     let freed_bytes = size_before_bytes.saturating_sub(size_after_bytes);
-    let status = if invalid_reason.is_some() {
+    let status = if root_invalid {
         CacheCleanStatus::Skipped
     } else if !stats.errors.is_empty() && freed_bytes == 0 {
         CacheCleanStatus::Failed
@@ -369,26 +379,33 @@ pub(crate) fn validate_clean_root(
     entry: &CacheEntry,
     specs: &[CacheProviderSpec],
 ) -> Option<String> {
+    validate_clean_root_metadata(entry, specs).err()
+}
+
+fn validate_clean_root_metadata(
+    entry: &CacheEntry,
+    specs: &[CacheProviderSpec],
+) -> Result<fs::Metadata, String> {
     let allowed = specs
         .iter()
         .any(|spec| spec.name == entry.name && spec.path == entry.path);
     if !allowed {
-        return Some("path is not an allowlisted cache root for this provider".into());
+        return Err("path is not an allowlisted cache root for this provider".into());
     }
     let metadata = match fs::symlink_metadata(&entry.path) {
         Ok(metadata) => metadata,
-        Err(_) => return Some("cache root no longer exists".into()),
+        Err(_) => return Err("cache root no longer exists".into()),
     };
     if metadata.file_type().is_symlink() {
-        return Some("cache root is a symbolic link".into());
+        return Err("cache root is a symbolic link".into());
     }
     if !metadata.is_dir() {
-        return Some("cache root is not a directory".into());
+        return Err("cache root is not a directory".into());
     }
     match fs::canonicalize(&entry.path) {
-        Ok(canonical) if canonical == entry.path => None,
-        Ok(_) => Some("cache root contains symbolic links or path indirection".into()),
-        Err(_) => Some("cache root cannot be resolved".into()),
+        Ok(canonical) if canonical == entry.path => Ok(metadata),
+        Ok(_) => Err("cache root contains symbolic links or path indirection".into()),
+        Err(_) => Err("cache root cannot be resolved".into()),
     }
 }
 
@@ -408,60 +425,146 @@ fn record_skip(stats: &mut CleanStats, path: &Path, reason: &str) {
     }
 }
 
-fn record_error(stats: &mut CleanStats, path: &Path, error: &std::io::Error) {
+fn record_error_message(stats: &mut CleanStats, path: &Path, error: impl std::fmt::Display) {
     if stats.errors.len() < 10 {
         stats.errors.push(format!("{}: {error}", path.display()));
     }
 }
 
-fn remove_cache_contents(root: &Path, stats: &mut CleanStats) {
-    remove_dir_contents(root, stats);
+enum SecureOpenError {
+    Changed,
+    Io(String),
 }
 
-fn remove_dir_contents(dir: &Path, stats: &mut CleanStats) -> bool {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            record_error(stats, dir, &error);
-            return false;
+fn secure_open_flags() -> OFlag {
+    OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW
+}
+
+fn open_validated_root(
+    root: &Path,
+    metadata: &fs::Metadata,
+) -> Result<(Dir, nix::sys::stat::FileStat), SecureOpenError> {
+    let dir = Dir::open(root, secure_open_flags(), Mode::empty())
+        .map_err(|error| SecureOpenError::Io(error.to_string()))?;
+    let stat = fstat(dir.as_fd()).map_err(|error| SecureOpenError::Io(error.to_string()))?;
+    if stat.st_dev != metadata.dev() as nix::sys::stat::dev_t || stat.st_ino != metadata.ino() {
+        return Err(SecureOpenError::Changed);
+    }
+    Ok((dir, stat))
+}
+
+fn remove_cache_contents(root: &Path, metadata: &fs::Metadata, stats: &mut CleanStats) {
+    match open_validated_root(root, metadata) {
+        Ok((mut dir, root_stat)) => {
+            remove_dir_contents_at(&mut dir, root, root_stat.st_dev, stats);
         }
-    };
+        Err(SecureOpenError::Changed) => {
+            record_skip(stats, root, "cache root changed during validation");
+        }
+        Err(SecureOpenError::Io(error)) => {
+            record_error_message(stats, root, error);
+        }
+    }
+}
+
+fn child_display_path(dir: &Path, name: &CString) -> PathBuf {
+    dir.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
+}
+
+fn collect_dir_entries(
+    dir: &mut Dir,
+    display_path: &Path,
+    stats: &mut CleanStats,
+) -> (Vec<CString>, bool) {
+    let mut names = Vec::new();
     let mut complete = true;
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
+    for entry in dir.iter() {
+        match entry {
+            Ok(entry) => {
+                let name = entry.file_name();
+                if name.to_bytes() == b"." || name.to_bytes() == b".." {
+                    continue;
+                }
+                names.push(name.to_owned());
+            }
             Err(error) => {
-                record_error(stats, dir, &error);
+                record_error_message(stats, display_path, error);
+                complete = false;
+            }
+        }
+    }
+    (names, complete)
+}
+
+fn remove_dir_contents_at(
+    dir: &mut Dir,
+    display_path: &Path,
+    root_dev: nix::sys::stat::dev_t,
+    stats: &mut CleanStats,
+) -> bool {
+    let (names, read_complete) = collect_dir_entries(dir, display_path, stats);
+    let mut complete = read_complete;
+    for name in names {
+        let path = child_display_path(display_path, &name);
+        let stat = match fstatat(dir.as_fd(), name.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(error) => {
+                record_error_message(stats, &path, error);
                 complete = false;
                 continue;
             }
         };
-        let path = entry.path();
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                record_error(stats, &path, &error);
-                complete = false;
-                continue;
-            }
-        };
-        let file_type = metadata.file_type();
-        if file_type.is_symlink() {
+        let file_type = SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT;
+        if file_type == SFlag::S_IFLNK {
             record_skip(stats, &path, "symbolic link");
             complete = false;
-        } else if file_type.is_dir() {
-            let children_removed = remove_dir_contents(&path, stats);
+        } else if file_type == SFlag::S_IFDIR {
+            if stat.st_dev != root_dev {
+                record_skip(stats, &path, "different filesystem");
+                complete = false;
+                continue;
+            }
+            let child = match Dir::openat(
+                dir.as_fd(),
+                name.as_c_str(),
+                secure_open_flags(),
+                Mode::empty(),
+            ) {
+                Ok(child) => child,
+                Err(error) => {
+                    record_error_message(stats, &path, error);
+                    complete = false;
+                    continue;
+                }
+            };
+            let child_stat = match fstat(child.as_fd()) {
+                Ok(child_stat) => child_stat,
+                Err(error) => {
+                    record_error_message(stats, &path, error);
+                    complete = false;
+                    continue;
+                }
+            };
+            if child_stat.st_dev != stat.st_dev || child_stat.st_ino != stat.st_ino {
+                record_skip(stats, &path, "directory changed during cleanup");
+                complete = false;
+                continue;
+            }
+            let mut child = child;
+            let children_removed = remove_dir_contents_at(&mut child, &path, root_dev, stats);
+            drop(child);
             if children_removed {
-                if let Err(error) = fs::remove_dir(&path) {
-                    record_error(stats, &path, &error);
+                if let Err(error) = unlinkat(dir.as_fd(), name.as_c_str(), UnlinkatFlags::RemoveDir)
+                {
+                    record_error_message(stats, &path, error);
                     complete = false;
                 }
             } else {
                 complete = false;
             }
-        } else if file_type.is_file() {
-            if let Err(error) = fs::remove_file(&path) {
-                record_error(stats, &path, &error);
+        } else if file_type == SFlag::S_IFREG {
+            if let Err(error) = unlinkat(dir.as_fd(), name.as_c_str(), UnlinkatFlags::NoRemoveDir) {
+                record_error_message(stats, &path, error);
                 complete = false;
             }
         } else {
@@ -536,6 +639,21 @@ mod tests {
         let text = format_cache_report(&[entry]);
         assert!(text.contains("npm"));
         assert!(text.contains("Dev Caches"));
+    }
+
+    #[test]
+    fn opened_cache_root_must_match_validated_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("cache");
+        let moved = dir.path().join("moved");
+        fs::create_dir(&root).unwrap();
+        let metadata = fs::symlink_metadata(&root).unwrap();
+        fs::rename(&root, &moved).unwrap();
+        fs::create_dir(&root).unwrap();
+        assert!(matches!(
+            open_validated_root(&root, &metadata),
+            Err(SecureOpenError::Changed)
+        ));
     }
 
     #[test]
