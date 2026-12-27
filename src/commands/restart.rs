@@ -1,7 +1,10 @@
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -71,6 +74,8 @@ pub struct RestartPlan {
     argv: Vec<String>,
     command: String,
     cwd: String,
+    program: PathBuf,
+    environment: Vec<(OsString, OsString)>,
 }
 
 impl RestartPlan {
@@ -93,12 +98,107 @@ fn build_restart_plan(process: &ProcessInfo) -> Result<RestartPlan, String> {
             "original working directory no longer exists: {cwd}"
         ));
     }
+    let environment = capture_process_environment(process.pid);
+    let program = resolve_restart_program(&process.argv[0], cwd, &environment)?;
     Ok(RestartPlan {
         process: process.clone(),
         argv: process.argv.clone(),
         command: shell_join(&process.argv),
         cwd: cwd.to_string(),
+        program,
+        environment,
     })
+}
+
+fn capture_process_environment(pid: u32) -> Vec<(OsString, OsString)> {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let pids = [pid];
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&pids),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_environ(sysinfo::UpdateKind::Always),
+    );
+    system
+        .process(pid)
+        .map(|process| {
+            process
+                .environ()
+                .iter()
+                .filter_map(|entry| split_environment_entry(entry))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn split_environment_entry(entry: &OsStr) -> Option<(OsString, OsString)> {
+    let bytes = entry.as_bytes();
+    let equals = bytes.iter().position(|byte| *byte == b'=')?;
+    if equals == 0 {
+        return None;
+    }
+    Some((
+        OsStr::from_bytes(&bytes[..equals]).to_os_string(),
+        OsStr::from_bytes(&bytes[equals + 1..]).to_os_string(),
+    ))
+}
+
+fn environment_value<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a OsStr> {
+    environment
+        .iter()
+        .find(|(name, _)| name.as_bytes() == key.as_bytes())
+        .map(|(_, value)| value.as_os_str())
+}
+
+fn resolve_restart_program(
+    argv0: &str,
+    cwd: &str,
+    environment: &[(OsString, OsString)],
+) -> Result<PathBuf, String> {
+    let program = Path::new(argv0);
+    if argv0.contains(std::path::MAIN_SEPARATOR) {
+        let candidate = if program.is_relative() {
+            Path::new(cwd).join(program)
+        } else {
+            program.to_path_buf()
+        };
+        if is_executable_file(&candidate) {
+            return Ok(candidate);
+        }
+        return Err(format!(
+            "original executable is unavailable or not executable: {}",
+            candidate.display()
+        ));
+    }
+
+    let path = environment_value(environment, "PATH")
+        .map(|path| path.to_os_string())
+        .or_else(|| std::env::var_os("PATH"));
+    if let Some(path) = path {
+        for directory in std::env::split_paths(&path) {
+            let directory = if directory.is_relative() {
+                Path::new(cwd).join(directory)
+            } else {
+                directory
+            };
+            let candidate = directory.join(program);
+            if is_executable_file(&candidate) {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(format!(
+        "original executable is not available on the restart PATH: {argv0}"
+    ))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,8 +380,13 @@ fn wait_for_ports_free_with(
 }
 
 fn spawn_restart(plan: &RestartPlan) -> anyhow::Result<u32> {
-    let program = restart_program(plan);
-    let mut command = std::process::Command::new(program);
+    let mut command = std::process::Command::new(&plan.program);
+    if !plan.environment.is_empty() {
+        command.env_clear();
+        for (key, value) in &plan.environment {
+            command.env(key, value);
+        }
+    }
     command
         .args(&plan.argv[1..])
         .current_dir(&plan.cwd)
@@ -311,15 +416,6 @@ fn ensure_process_stays_running(child: &mut std::process::Child) -> anyhow::Resu
         }
     }
     Ok(())
-}
-
-fn restart_program(plan: &RestartPlan) -> std::path::PathBuf {
-    let program = Path::new(&plan.argv[0]);
-    if plan.argv[0].contains(std::path::MAIN_SEPARATOR) && program.is_relative() {
-        Path::new(&plan.cwd).join(program)
-    } else {
-        program.to_path_buf()
-    }
 }
 
 fn shell_join(argv: &[String]) -> String {
@@ -828,10 +924,10 @@ mod tests {
         let cwd = dir.path().to_string_lossy().into_owned();
         let no_command = build_restart_plan(&proc(Vec::new(), Some(cwd.clone()))).unwrap_err();
         assert!(no_command.contains("command line"), "{no_command}");
-        let no_cwd = build_restart_plan(&proc(vec!["python3".into()], None)).unwrap_err();
+        let no_cwd = build_restart_plan(&proc(vec!["sh".into()], None)).unwrap_err();
         assert!(no_cwd.contains("working directory"), "{no_cwd}");
         let missing = build_restart_plan(&proc(
-            vec!["python3".into()],
+            vec!["sh".into()],
             Some(dir.path().join("missing").to_string_lossy().into_owned()),
         ))
         .unwrap_err();
@@ -839,10 +935,51 @@ mod tests {
     }
 
     #[test]
+    fn rejects_executable_missing_from_restart_path_before_killing() {
+        let dir = tempfile::tempdir().unwrap();
+        let process = proc(
+            vec!["sweeper-definitely-missing".into()],
+            Some(dir.path().to_string_lossy().into_owned()),
+        );
+        let err = build_restart_plan(&process).unwrap_err();
+        assert!(err.contains("not available on the restart PATH"), "{err}");
+    }
+
+    #[test]
+    fn resolves_executable_with_captured_process_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let executable = bin.join("sweeper-custom-dev");
+        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut permissions = executable.metadata().unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&executable, permissions).unwrap();
+        let path = OsString::from(format!("PATH={}", bin.display()));
+        let environment = vec![split_environment_entry(&path).unwrap()];
+        let resolved = resolve_restart_program(
+            "sweeper-custom-dev",
+            &dir.path().to_string_lossy(),
+            &environment,
+        )
+        .unwrap();
+        assert_eq!(resolved, executable);
+    }
+
+    #[test]
+    fn captures_current_process_environment() {
+        let environment = capture_process_environment(std::process::id());
+        assert!(
+            environment.iter().any(|(key, _)| key.as_bytes() == b"PATH"),
+            "expected PATH in captured environment"
+        );
+    }
+
+    #[test]
     fn normal_flow_kills_waits_and_spawns() {
         let dir = tempfile::tempdir().unwrap();
         let process = proc(
-            vec!["python3".into(), "-m".into(), "http.server".into()],
+            vec!["sh".into(), "-c".into(), "sleep 60".into()],
             Some(dir.path().to_string_lossy().into_owned()),
         );
         let plan = build_restart_plan(&process).unwrap();
@@ -878,7 +1015,7 @@ mod tests {
     fn cancellation_happens_before_kill() {
         let dir = tempfile::tempdir().unwrap();
         let process = proc(
-            vec!["python3".into()],
+            vec!["sh".into()],
             Some(dir.path().to_string_lossy().into_owned()),
         );
         let plan = build_restart_plan(&process).unwrap();
@@ -899,7 +1036,7 @@ mod tests {
     fn dry_run_happens_before_confirmation_and_kill() {
         let dir = tempfile::tempdir().unwrap();
         let process = proc(
-            vec!["python3".into()],
+            vec!["sh".into()],
             Some(dir.path().to_string_lossy().into_owned()),
         );
         let plan = build_restart_plan(&process).unwrap();
@@ -928,7 +1065,7 @@ mod tests {
     fn restart_failure_after_kill_says_process_was_killed() {
         let dir = tempfile::tempdir().unwrap();
         let process = proc(
-            vec!["python3".into()],
+            vec!["sh".into()],
             Some(dir.path().to_string_lossy().into_owned()),
         );
         let plan = build_restart_plan(&process).unwrap();
@@ -971,9 +1108,15 @@ mod tests {
     fn relative_executable_resolves_against_original_cwd() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+        let executable = dir.path().join("bin/dev");
+        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut permissions = executable.metadata().unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&executable, permissions).unwrap();
         let process = proc(vec!["./bin/dev".into()], Some(cwd.clone()));
         let plan = build_restart_plan(&process).unwrap();
-        assert_eq!(restart_program(&plan), Path::new(&cwd).join("./bin/dev"));
+        assert_eq!(plan.program, Path::new(&cwd).join("./bin/dev"));
     }
 
     #[test]
