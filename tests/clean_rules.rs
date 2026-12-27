@@ -85,7 +85,7 @@ fn clean_json(output: &std::process::Output) -> Value {
 fn project_rule_excludes_orphan_candidate_and_reports_reason_json() {
     let _lock = CLEAN_RULE_TEST_LOCK.lock().unwrap();
     let (home, project) = project_fixture(
-        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_processes = [\"sh\"]\n",
+        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_commands = [\"vite\"]\n",
     );
     let (pid, _cleanup) = spawn_orphan_node(&project);
     wait_for_orphan(pid);
@@ -99,8 +99,8 @@ fn project_rule_excludes_orphan_candidate_and_reports_reason_json() {
     let decisions = json["rule_decisions"].as_array().unwrap();
     assert!(decisions.iter().any(|decision| {
         decision["pid"] == pid
-            && decision["action"] == "excluded_process"
-            && decision["detail"] == "'sh'"
+            && decision["action"] == "excluded_command"
+            && decision["detail"] == "'vite'"
             && decision["source"]
                 .as_str()
                 .unwrap()
@@ -147,7 +147,7 @@ fn invalid_project_config_is_a_clear_error() {
 fn explain_rules_prints_exclusion_decision() {
     let _lock = CLEAN_RULE_TEST_LOCK.lock().unwrap();
     let (home, project) = project_fixture(
-        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_processes = [\"sh\"]\n",
+        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_commands = [\"vite\"]\n",
     );
     let (pid, _cleanup) = spawn_orphan_node(&project);
     wait_for_orphan(pid);
@@ -167,7 +167,7 @@ fn explain_rules_prints_exclusion_decision() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Clean rule decisions"));
     assert!(stdout.contains(&format!("pid {pid}")));
-    assert!(stdout.contains("excluded_process 'sh'"));
+    assert!(stdout.contains("excluded_command 'vite'"));
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn workspace_root_rule_matches_nested_package_process() {
     std::fs::write(package.join("package.json"), "{}").expect("package");
     std::fs::write(
         root.join(".sweeper.toml"),
-        "[[clean.project_rules]]\nproject = \"my-monorepo/api\"\nexclude_processes = [\"sh\"]\n",
+        "[[clean.project_rules]]\nproject = \"my-monorepo/api\"\nexclude_commands = [\"vite\"]\n",
     )
     .expect("config");
     let (pid, _cleanup) = spawn_orphan_node(&nested);
@@ -219,7 +219,7 @@ fn workspace_root_rule_matches_nested_package_process() {
 fn explain_reflects_project_rule_exclusion() {
     let _lock = CLEAN_RULE_TEST_LOCK.lock().unwrap();
     let (home, project) = project_fixture(
-        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_processes = [\"sh\"]\n",
+        "[[clean.project_rules]]\nproject = \"repo\"\nexclude_commands = [\"vite\"]\n",
     );
     let (pid, _cleanup) = spawn_orphan_node(&project);
     wait_for_orphan(pid);
