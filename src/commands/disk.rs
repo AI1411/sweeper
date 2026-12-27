@@ -347,15 +347,12 @@ fn inspect_prune_targets(
     row: Option<&crate::disk::DockerDiskRow>,
 ) -> (Option<u64>, bool, Option<u64>, Option<Vec<String>>) {
     match category {
-        DiskPruneCategory::BuildCache => {
-            let (count, size) = inspect_build_cache();
-            (
-                count.or_else(|| row.map(|row| row.total_count.saturating_sub(row.active_count))),
-                true,
-                size,
-                None,
-            )
-        }
+        DiskPruneCategory::BuildCache => (
+            row.map(|row| row.total_count.saturating_sub(row.active_count)),
+            true,
+            None,
+            None,
+        ),
         DiskPruneCategory::DanglingImages => {
             let (count, size) = inspect_dangling_images();
             (count, false, size, None)
@@ -390,42 +387,6 @@ fn inspect_prune_targets(
             )
         }
     }
-}
-
-fn inspect_build_cache() -> (Option<u64>, Option<u64>) {
-    let Ok(output) = external::output(Tool::Docker, &["buildx", "du"]) else {
-        return (None, None);
-    };
-    if !output.status.success() {
-        return (None, None);
-    }
-    parse_buildx_du(&String::from_utf8_lossy(&output.stdout))
-        .map(|(count, size)| (Some(count), Some(size)))
-        .unwrap_or((None, None))
-}
-
-fn parse_buildx_du(output: &str) -> Option<(u64, u64)> {
-    if !output
-        .lines()
-        .any(|line| line.starts_with("ID") && line.contains("RECLAIMABLE"))
-    {
-        return None;
-    }
-    let mut count = 0;
-    let mut total_size: u64 = 0;
-    for line in output.lines() {
-        let parts = line.split_whitespace().collect::<Vec<_>>();
-        if parts.len() < 3 || parts[1] != "true" {
-            continue;
-        }
-        let size_token = parts[2].trim_end_matches('*');
-        let Some(size) = crate::memory::parse_docker_bytes(size_token) else {
-            continue;
-        };
-        count += 1;
-        total_size = total_size.saturating_add(size);
-    }
-    Some((count, total_size))
 }
 
 fn inspect_dangling_images() -> (Option<u64>, Option<u64>) {
@@ -998,21 +959,6 @@ Containers      5         2         1.2GB     800MB (66%)
         assert!(!is_generated_volume_name(
             "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"
         ));
-    }
-    #[test]
-    fn parses_buildx_du_reclaimable_rows() {
-        let output = "\
-ID                                RECLAIMABLE    SIZE          LAST ACCESSED
-abc123*                           true           1.5GB         13 days ago
-def456                            false          2GB           13 days ago
-Shared:        115.5MB
-Reclaimable:   1.5GB
-";
-        assert_eq!(
-            parse_buildx_du(output),
-            Some((1, 3 * 1024 * 1024 * 1024 / 2))
-        );
-        assert_eq!(parse_buildx_du("unexpected"), None);
     }
     #[test]
     fn parses_verbose_volume_sizes() {
