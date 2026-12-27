@@ -1,4 +1,4 @@
-use sweeper::cli::{Cli, SubCommand, Target};
+use sweeper::cli::{CacheAction, Cli, SubCommand, Target};
 use sweeper::commands::{
     cache, clean, completions, disk, docker, doctor, explain, history, memory, name, port,
     ports_list, project, restart, top, watch,
@@ -77,7 +77,12 @@ fn run() -> anyhow::Result<()> {
             restart::run_restart(&target, force, dry_run, json, allow_other_users, assume_yes)?
         }
         Target::Sub(SubCommand::Disk { top }) => disk::run_disk(top, json)?,
-        Target::Sub(SubCommand::Cache) => cache::run_cache(json)?,
+        Target::Sub(SubCommand::Cache { action }) => match action {
+            None => cache::run_cache(json)?,
+            Some(CacheAction::Clean { providers }) => {
+                cache::run_cache_clean(&providers, dry_run, json, assume_yes)?
+            }
+        },
         Target::Sub(SubCommand::Docker) => docker::run_docker(json)?,
         Target::Sub(SubCommand::Memory {
             action,
