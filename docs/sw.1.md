@@ -54,6 +54,9 @@ Scan common npm, cargo, and pnpm cache locations.
 **cache clean** [*providers*]
 Clean selected provider caches by direct file deletion; provider-specific prune commands are not used in v1. npm targets its package and npx caches while preserving npm debug logs. pnpm targets both the package store and metadata cache; unlike **pnpm store prune**, direct deletion can remove packages that are still referenced and cause later downloads, but existing projects keep their hard-linked, cloned, or copied files. cargo uses direct deletion. Without provider names, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing files. Before deletion, Sweeper shows target paths and total estimated size and requires confirmation. Only built-in provider cache roots are eligible. Symlinked roots are excluded before confirmation, and symlinks or unsupported file types inside a cache are left in place. **--yes** is required for unattended deletion and never skips these safety checks.
 
+**disk prune**
+Prune Docker resources with category-specific commands after confirmation. The default categories are dangling images, unused build cache, and stopped containers. Unused anonymous volumes are never selected by default; select them explicitly with **--unused-volumes** or their interactive row. Named volumes are kept because Sweeper does not pass **docker volume prune --all**. Category flags are **--build-cache**, **--dangling-images**, **--stopped-containers**, and **--unused-volumes**. Without flags, an interactive terminal offers numbered multi-selection. **--dry-run** prints candidates without changing Docker data. Sweeper uses Docker's own prune commands, and dangling-image estimates exclude images referenced by any container, so in-use images, containers, and volumes are not deleted. It shows per-category target counts and estimated sizes plus approximate before/after Docker disk totals. Unused anonymous volume sizes are measured from `docker system df -v` rather than the all-volume summary. Unused anonymous volumes are removed individually with `docker volume rm` only when they carry Docker's anonymous-volume label and have Docker's generated 64-character lowercase hex ID form; named, renamed, or unlabeled volumes are kept. If Docker or OrbStack's Docker-compatible CLI is unavailable, it warns and changes nothing.
+
 ## OPTIONS
 
 **--force**  
@@ -63,13 +66,13 @@ Allow SIGKILL when SIGTERM is insufficient.
 Include descendant processes (children first).
 
 **--dry-run**  
-Show kill, restart, or cache-clean targets without changing anything. Works when stdin is not a terminal.
+Show kill, restart, cache-clean, or disk-prune targets without changing anything. Works when stdin is not a terminal.
 
 **--yes**  
-Confirm a proposed kill, restart, cache deletion, or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
+Confirm a proposed kill, restart, cache deletion, Docker prune, or memory reclaim without a prompt. Required for those actions when stdin is not a terminal. Piped input is not accepted as confirmation. Does not enable SIGKILL; **--force** is still required for that.
 
 **--json**  
-Emit JSON on listing, diagnostic, and cache-clean commands, including **explain** (colors disabled).
+Emit JSON on listing, diagnostic, cache-clean, and disk-prune commands, including **explain** (colors disabled).
 
 **--allow-other-users**  
 Allow killing processes owned by another user. Required when **sw** is run as root and the target belongs to someone else.

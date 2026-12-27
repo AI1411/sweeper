@@ -168,6 +168,39 @@ fn subcommand_cache_clean() {
 }
 
 #[test]
+fn subcommand_disk_prune() {
+    let cli = Cli::parse_from([
+        "sw",
+        "disk",
+        "prune",
+        "--build-cache",
+        "--dangling-images",
+        "--stopped-containers",
+    ]);
+    assert_eq!(
+        cli.target,
+        Target::Sub(SubCommand::Disk {
+            top: None,
+            action: Some(sweeper::cli::DiskAction::Prune {
+                build_cache: true,
+                dangling_images: true,
+                stopped_containers: true,
+                unused_volumes: false,
+            })
+        })
+    );
+
+    let cli = Cli::parse_from(["sw", "disk", "--top", "2"]);
+    assert_eq!(
+        cli.target,
+        Target::Sub(SubCommand::Disk {
+            top: Some(2),
+            action: None
+        })
+    );
+}
+
+#[test]
 fn allow_other_users_flag_after_target() {
     let cli = Cli::parse_from(["sw", "node", "--allow-other-users"]);
     assert!(cli.allow_other_users);

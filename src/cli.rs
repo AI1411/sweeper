@@ -33,6 +33,7 @@ pub enum SubCommand {
     },
     Disk {
         top: Option<usize>,
+        action: Option<DiskAction>,
     },
     Cache {
         action: Option<CacheAction>,
@@ -68,6 +69,16 @@ pub enum CacheAction {
     Clean { providers: Vec<String> },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiskAction {
+    Prune {
+        build_cache: bool,
+        dangling_images: bool,
+        stopped_containers: bool,
+        unused_volumes: bool,
+    },
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "sw",
@@ -78,8 +89,8 @@ Safety: default SIGTERM; SIGKILL only with --force or TUI K. Protected system da
 cannot be killed. PID 0, PID 1, this process, its ancestors, and unknown names are \
 skipped. Processes owned by another user need --allow-other-users. sw clean proposes \
 leftovers — it never auto-kills. Confirmations are answered only from a terminal. \
-Pass --yes to confirm a proposed kill or reclaim without a prompt. Piped stdin is \
-ignored. --yes does not enable SIGKILL.\n\n\
+Pass --yes to confirm a proposed kill, cache deletion, Docker prune, or reclaim without \
+a prompt. Piped stdin is ignored. --yes does not enable SIGKILL.\n\n\
 One process name (`sw node`), or one or more ports (`sw :3000`, `sw :3000 :3001`). \
 A name together with a port, or more than one name, is a usage error (exit 2).\n\n\
 Run `sw doctor` to diagnose setup issues (permissions, port lookup, config paths).\n\n\
@@ -90,7 +101,8 @@ sw :3000            find by port\n  \
 sw ports --json     machine-readable ports\n  \
 sw clean            review leftover candidates\n  \
 sw restart :3000    restart a dev server after confirmation\n  \
-sw cache clean --dry-run    preview cache cleanup\n\n\
+sw cache clean --dry-run    preview cache cleanup\n  \
+sw disk prune --dry-run     preview Docker cleanup\n\n\
 After listing matches, confirm all or pick rows with 1-3, all, high, or q.\n\n\
 See docs/sw.1.md or README for full TUI keybindings.",
     after_help = crate::exit_code::EXIT_STATUS_HELP,
@@ -117,7 +129,7 @@ pub struct CliArgs {
     #[arg(long = "allow-other-users", global = true)]
     pub allow_other_users: bool,
 
-    /// Confirm a proposed kill or memory reclaim without a prompt. Does not enable SIGKILL.
+    /// Confirm a proposed kill, cache deletion, Docker prune, or memory reclaim without a prompt. Does not enable SIGKILL.
     #[arg(long = "yes", global = true)]
     pub assume_yes: bool,
 
@@ -188,6 +200,8 @@ enum RawSub {
         /// Show only the top N disk categories
         #[arg(long)]
         top: Option<usize>,
+        #[command(subcommand)]
+        action: Option<RawDiskAction>,
     },
     Cache {
         #[command(subcommand)]
@@ -234,6 +248,25 @@ enum RawSub {
         /// Only print the final line
         #[arg(long)]
         quiet: bool,
+    },
+}
+
+#[derive(Debug, ClapSubcommand)]
+enum RawDiskAction {
+    /// Prune selected Docker resource categories after confirmation
+    Prune {
+        /// Prune unused build cache
+        #[arg(long)]
+        build_cache: bool,
+        /// Prune dangling images
+        #[arg(long)]
+        dangling_images: bool,
+        /// Prune stopped containers
+        #[arg(long)]
+        stopped_containers: bool,
+        /// Prune unused anonymous volumes (never included by default)
+        #[arg(long)]
+        unused_volumes: bool,
     },
 }
 
@@ -356,7 +389,22 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             RawSub::Project { name } => Target::Sub(SubCommand::Project { name }),
             RawSub::Explain { target } => Target::Sub(SubCommand::Explain { target }),
             RawSub::Restart { target } => Target::Sub(SubCommand::Restart { target }),
-            RawSub::Disk { top } => Target::Sub(SubCommand::Disk { top }),
+            RawSub::Disk { top, action } => Target::Sub(SubCommand::Disk {
+                top,
+                action: action.map(|action| match action {
+                    RawDiskAction::Prune {
+                        build_cache,
+                        dangling_images,
+                        stopped_containers,
+                        unused_volumes,
+                    } => DiskAction::Prune {
+                        build_cache,
+                        dangling_images,
+                        stopped_containers,
+                        unused_volumes,
+                    },
+                }),
+            }),
             RawSub::Cache { action } => Target::Sub(SubCommand::Cache {
                 action: action.map(|action| match action {
                     RawCacheAction::Clean { providers } => CacheAction::Clean { providers },
