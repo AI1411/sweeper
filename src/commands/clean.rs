@@ -34,7 +34,7 @@ pub fn run_clean(
     let mut procs = list_processes_with_cpu();
     let ports = listening_ports().unwrap_or_default();
     merge_ports(&mut procs, &ports);
-    let compiled_rules = match compile_clean_rules(&procs) {
+    let compiled_rules = match compile_clean_rules(&procs, allow_other_users) {
         Ok(rules) => rules,
         Err(error) => {
             eprintln!("{}", style::warn(sanitize_cli(&error)));

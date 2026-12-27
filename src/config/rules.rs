@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +40,10 @@ pub struct ProjectRuleContext {
     pub package_relative_path: Option<String>,
 }
 
-pub fn compile_clean_rules(procs: &[ProcessInfo]) -> Result<CompiledCleanRules, String> {
+pub fn compile_clean_rules(
+    procs: &[ProcessInfo],
+    allow_other_users: bool,
+) -> Result<CompiledCleanRules, String> {
     let user = crate::config::load_config();
     if let Some(error) = &user.parse_error {
         return Err(format!(
@@ -49,7 +53,37 @@ pub fn compile_clean_rules(procs: &[ProcessInfo]) -> Result<CompiledCleanRules, 
     }
     validate_config(&user.config)
         .map_err(|error| format!("invalid user config {}: {error}", user.path.display()))?;
-    compile_clean_rules_with_user(procs, &user.config, &user.path.display().to_string())
+    let scoped_procs: Cow<'_, [ProcessInfo]> = if allow_other_users || procs.is_empty() {
+        Cow::Borrowed(procs)
+    } else {
+        let (_, owners) = crate::process::guard::process_index();
+        Cow::Owned(filter_processes_for_rules(
+            procs,
+            &owners,
+            nix::unistd::geteuid().as_raw(),
+        ))
+    };
+    compile_clean_rules_with_user(
+        &scoped_procs,
+        &user.config,
+        &user.path.display().to_string(),
+    )
+}
+
+fn filter_processes_for_rules(
+    procs: &[ProcessInfo],
+    owners: &HashMap<u32, u32>,
+    current_uid: u32,
+) -> Vec<ProcessInfo> {
+    procs
+        .iter()
+        .filter(|proc| {
+            owners
+                .get(&proc.pid)
+                .is_none_or(|owner| *owner == current_uid)
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn compile_clean_rules_with_user(
@@ -434,6 +468,21 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         (dir, root)
+    }
+
+    #[test]
+    fn rule_process_filter_excludes_known_other_users() {
+        let procs = vec![
+            proc_with_cwd(10, "node", None, "/tmp/a"),
+            proc_with_cwd(11, "node", None, "/tmp/b"),
+            proc_with_cwd(12, "node", None, "/tmp/c"),
+        ];
+        let owners = HashMap::from([(10, 1000), (11, 1001)]);
+        let filtered = filter_processes_for_rules(&procs, &owners, 1000);
+        assert_eq!(
+            filtered.iter().map(|proc| proc.pid).collect::<Vec<_>>(),
+            vec![10, 12]
+        );
     }
 
     #[test]
