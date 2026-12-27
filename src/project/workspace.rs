@@ -55,7 +55,10 @@ fn is_workspace_root(path: &Path) -> bool {
     if path.join("pnpm-workspace.yaml").is_file() {
         return true;
     }
-    if path.join("turbo.json").is_file() || path.join("nx.json").is_file() {
+    if path.join("turbo.json").is_file() && !is_turbo_package_config(path) {
+        return true;
+    }
+    if path.join("nx.json").is_file() {
         return true;
     }
     if let Ok(text) = fs::read_to_string(path.join("package.json")) {
@@ -64,6 +67,22 @@ fn is_workspace_root(path: &Path) -> bool {
         }
     }
     false
+}
+
+fn is_turbo_package_config(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path.join("turbo.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    match value.get("extends") {
+        Some(serde_json::Value::Array(entries)) => {
+            entries.iter().any(|entry| entry.as_str() == Some("//"))
+        }
+        Some(serde_json::Value::String(entry)) => entry == "//",
+        _ => false,
+    }
 }
 
 fn workspace_display_name(root: &Path) -> String {
@@ -143,6 +162,20 @@ mod tests {
         fs::create_dir_all(&pkg).unwrap();
         let info = infer_workspace_package(pkg.to_str().unwrap()).unwrap();
         assert_eq!(info.display_name, "repo/packages/api");
+    }
+
+    #[test]
+    fn package_turbo_config_does_not_hide_workspace_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("my-monorepo");
+        let package = root.join("api");
+        write(&root.join("turbo.json"), r#"{"tasks":{}}"#);
+        write(&root.join("package.json"), r#"{"name":"my-monorepo"}"#);
+        write(&package.join("turbo.json"), r#"{"extends":["//"]}"#);
+        write(&package.join("package.json"), "{}");
+        let info = infer_workspace_package(package.to_str().unwrap()).unwrap();
+        assert_eq!(info.workspace_root, root);
+        assert_eq!(info.display_name, "my-monorepo/api");
     }
 
     #[test]

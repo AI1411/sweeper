@@ -557,6 +557,28 @@ mod tests {
     }
 
     #[test]
+    fn workspace_rule_applies_through_package_turbo_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("my-monorepo");
+        let package = root.join("api");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(root.join("turbo.json"), r#"{"tasks":{}}"#).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"my-monorepo"}"#).unwrap();
+        fs::write(package.join("turbo.json"), r#"{"extends":["//"]}"#).unwrap();
+        fs::write(package.join("package.json"), "{}").unwrap();
+        fs::write(
+            root.join(".sweeper.toml"),
+            "[[clean.project_rules]]\nproject = \"my-monorepo/api\"\nnever_stale = true\n",
+        )
+        .unwrap();
+        let proc = proc_with_cwd(10, "node", None, package.to_str().unwrap());
+        let compiled =
+            compile_clean_rules_with_user(&[proc], &SweeperConfig::default(), "user-config")
+                .unwrap();
+        assert!(compiled.stale_policies[&10].never_stale);
+    }
+
+    #[test]
     fn package_scalar_overrides_workspace_scalar() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("my-monorepo");
