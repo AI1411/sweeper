@@ -47,13 +47,17 @@ fn run() -> anyhow::Result<()> {
         Target::Sub(SubCommand::Top) => {
             top::run_top(force, tree, dry_run, json, allow_other_users, assume_yes)?
         }
-        Target::Sub(SubCommand::Clean { exclude }) => clean::run_clean(
+        Target::Sub(SubCommand::Clean {
+            exclude,
+            explain_rules,
+        }) => clean::run_clean(
             force,
             &exclude,
             dry_run,
             json,
             allow_other_users,
             assume_yes,
+            explain_rules,
         )?,
         Target::Sub(SubCommand::History {
             last,

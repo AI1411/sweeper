@@ -1,9 +1,12 @@
+pub mod rules;
+
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SweeperConfig {
     #[serde(default)]
     pub clean: CleanConfig,
@@ -12,14 +15,41 @@ pub struct SweeperConfig {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CleanConfig {
+    /// Legacy broad exclusion matched against process name, command, or pid.
     #[serde(default)]
     pub exclude: Vec<String>,
     #[serde(default)]
     pub default_high_only: bool,
+    #[serde(default)]
+    pub exclude_processes: Vec<String>,
+    #[serde(default)]
+    pub exclude_commands: Vec<String>,
+    #[serde(default)]
+    pub never_stale: Option<bool>,
+    #[serde(default)]
+    pub stale_after_minutes: Option<u64>,
+    #[serde(default)]
+    pub project_rules: Vec<ProjectCleanRule>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectCleanRule {
+    pub project: String,
+    #[serde(default)]
+    pub exclude_processes: Vec<String>,
+    #[serde(default)]
+    pub exclude_commands: Vec<String>,
+    #[serde(default)]
+    pub never_stale: Option<bool>,
+    #[serde(default)]
+    pub stale_after_minutes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct TuiConfig {
     #[serde(default)]
     pub auto_refresh_secs: Option<u64>,
@@ -41,6 +71,42 @@ pub fn config_path() -> PathBuf {
 
 pub fn parse_config_text(text: &str) -> Result<SweeperConfig, toml::de::Error> {
     toml::from_str(text)
+}
+
+pub fn validate_config(config: &SweeperConfig) -> Result<(), String> {
+    validate_patterns("clean.exclude", &config.clean.exclude)?;
+    validate_patterns("clean.exclude_processes", &config.clean.exclude_processes)?;
+    validate_patterns("clean.exclude_commands", &config.clean.exclude_commands)?;
+    if config.clean.stale_after_minutes == Some(0) {
+        return Err("clean.stale_after_minutes must be greater than 0".into());
+    }
+    for rule in &config.clean.project_rules {
+        if rule.project.trim().is_empty() {
+            return Err("clean.project_rules.project must not be empty".into());
+        }
+        validate_patterns(
+            "clean.project_rules.exclude_processes",
+            &rule.exclude_processes,
+        )?;
+        validate_patterns(
+            "clean.project_rules.exclude_commands",
+            &rule.exclude_commands,
+        )?;
+        if rule.stale_after_minutes == Some(0) {
+            return Err(format!(
+                "clean.project_rules '{}' stale_after_minutes must be greater than 0",
+                rule.project
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_patterns(field: &str, patterns: &[String]) -> Result<(), String> {
+    if patterns.iter().any(|pattern| pattern.trim().is_empty()) {
+        return Err(format!("{field} must not contain empty patterns"));
+    }
+    Ok(())
 }
 
 pub fn load_config_from_path(path: &Path) -> ConfigLoadResult {
@@ -158,5 +224,52 @@ default_view = "projects"
         let loaded = load_config_from_path(&path);
         assert!(loaded.parse_error.is_some());
         assert_eq!(loaded.config, SweeperConfig::default());
+    }
+    #[test]
+    fn rejects_empty_patterns_and_zero_stale_threshold() {
+        let mut cfg = SweeperConfig::default();
+        cfg.clean.exclude_processes = vec!["".into()];
+        assert!(validate_config(&cfg)
+            .unwrap_err()
+            .contains("must not contain empty"));
+        let mut cfg = SweeperConfig::default();
+        cfg.clean.stale_after_minutes = Some(0);
+        assert!(validate_config(&cfg)
+            .unwrap_err()
+            .contains("greater than 0"));
+    }
+
+    #[test]
+    fn unknown_clean_rule_fields_are_rejected() {
+        let error = parse_config_text("[clean]\nexclude_process = [\"node\"]\n").unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn parses_project_clean_rules() {
+        let cfg = parse_config_text(
+            r#"
+[clean]
+exclude_processes = ["postgres"]
+exclude_commands = ["license-server"]
+
+[[clean.project_rules]]
+project = "my-monorepo/api"
+exclude_processes = ["uvicorn"]
+never_stale = true
+
+[[clean.project_rules]]
+project = "my-monorepo/web"
+stale_after_minutes = 360
+"#,
+        )
+        .expect("parse");
+        assert_eq!(cfg.clean.exclude_processes, ["postgres"]);
+        assert_eq!(cfg.clean.exclude_commands, ["license-server"]);
+        assert_eq!(cfg.clean.project_rules.len(), 2);
+        assert_eq!(cfg.clean.project_rules[0].project, "my-monorepo/api");
+        assert_eq!(cfg.clean.project_rules[0].never_stale, Some(true));
+        assert_eq!(cfg.clean.project_rules[1].stale_after_minutes, Some(360));
+        validate_config(&cfg).unwrap();
     }
 }

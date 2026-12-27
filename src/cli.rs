@@ -15,6 +15,7 @@ pub enum SubCommand {
     Top,
     Clean {
         exclude: Vec<String>,
+        explain_rules: bool,
     },
     History {
         last: bool,
@@ -166,6 +167,9 @@ enum RawSub {
         /// Exclude candidates whose name or PID contains this pattern (repeatable)
         #[arg(long = "exclude", value_name = "PATTERN")]
         exclude: Vec<String>,
+        /// Explain project and user clean rules applied to candidates
+        #[arg(long = "explain-rules")]
+        explain_rules: bool,
     },
     #[command(visible_alias = "h")]
     History {
@@ -374,7 +378,13 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
         return Ok(match sub {
             RawSub::Ports => Target::Sub(SubCommand::Ports),
             RawSub::Top => Target::Sub(SubCommand::Top),
-            RawSub::Clean { exclude } => Target::Sub(SubCommand::Clean { exclude }),
+            RawSub::Clean {
+                exclude,
+                explain_rules,
+            } => Target::Sub(SubCommand::Clean {
+                exclude,
+                explain_rules,
+            }),
             RawSub::History {
                 last,
                 project,
