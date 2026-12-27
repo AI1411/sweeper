@@ -4,6 +4,8 @@ use crate::memory::parse_docker_bytes;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockerDiskRow {
     pub kind: String,
+    pub total_count: u64,
+    pub active_count: u64,
     pub total_bytes: u64,
     pub reclaimable_bytes: Option<u64>,
 }
@@ -39,8 +41,12 @@ pub fn parse_docker_system_df(output: &str) -> anyhow::Result<DockerDiskReport> 
         let reclaimable_bytes = parse_reclaimable_token(parts[end - 1]);
         let total_bytes = parse_size_token(parts[end - 2])?;
         let kind = parts[..end - 4].join(" ");
+        let total_count = parts[end - 4].parse().unwrap_or(0);
+        let active_count = parts[end - 3].parse().unwrap_or(0);
         rows.push(DockerDiskRow {
             kind,
+            total_count,
+            active_count,
             total_bytes,
             reclaimable_bytes,
         });
