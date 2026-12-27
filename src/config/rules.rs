@@ -331,6 +331,14 @@ fn load_project_config(
         return cached.clone();
     }
     let loaded = if path.exists() {
+        if !path.is_file() {
+            let error = Err(format!(
+                "invalid project config {}: not a regular file",
+                path.display()
+            ));
+            cache.insert(path.to_path_buf(), error.clone());
+            return error;
+        }
         let result = crate::config::load_config_from_path(path);
         if let Some(error) = result.parse_error {
             Err(format!(
@@ -640,6 +648,17 @@ mod tests {
             compile_clean_rules_with_user(&[proc], &SweeperConfig::default(), "user-config")
                 .unwrap();
         assert_eq!(compiled.stale_policies[&10].stale_after_secs, Some(30 * 60));
+    }
+
+    #[test]
+    fn non_regular_project_config_is_an_error_not_read() {
+        let (_dir, root) = project_fixture();
+        fs::create_dir(root.join(".sweeper.toml")).unwrap();
+        let proc = proc_with_cwd(10, "node", None, root.to_str().unwrap());
+        let error =
+            compile_clean_rules_with_user(&[proc], &SweeperConfig::default(), "user-config")
+                .unwrap_err();
+        assert!(error.contains("not a regular file"));
     }
 
     #[test]
