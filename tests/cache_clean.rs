@@ -213,3 +213,32 @@ fn cache_clean_accepts_provider_env_path_aliases() {
         .iter()
         .any(|candidate| candidate["name"] == "cargo"));
 }
+
+#[test]
+fn cache_clean_rejects_symlinked_provider_env_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let actual_cargo = dir.path().join("actual-cargo");
+    let registry = actual_cargo.join("registry");
+    fs::create_dir_all(&registry).unwrap();
+    fs::write(registry.join("cache.bin"), b"cache").unwrap();
+    let linked_cargo = dir.path().join("linked-cargo");
+    std::os::unix::fs::symlink(&actual_cargo, &linked_cargo).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sw"))
+        .args(["cache", "clean", "cargo", "--dry-run", "--json"])
+        .env("HOME", &home)
+        .env("CARGO_HOME", &linked_cargo)
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env_remove("PNPM_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .expect("run sw");
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert_eq!(json["status"], "no_match");
+    assert_eq!(json["candidates"].as_array().unwrap().len(), 0);
+    assert!(stdout.contains("path indirection"));
+    assert!(registry.join("cache.bin").exists());
+}

@@ -135,7 +135,9 @@ pub fn cache_provider_specs() -> Vec<CacheProviderSpec> {
 }
 
 fn cache_provider_specs_for_home(home: &Path) -> Vec<CacheProviderSpec> {
-    let cargo_home = absolute_env_path("CARGO_HOME").unwrap_or_else(|| home.join(".cargo"));
+    let default_cargo_home = home.join(".cargo");
+    let cargo_home =
+        home_alias_env_path("CARGO_HOME", &default_cargo_home).unwrap_or(default_cargo_home);
     let pnpm_store = absolute_env_path("PNPM_HOME")
         .map(|pnpm_home| pnpm_home.join("store"))
         .or_else(|| {
@@ -188,7 +190,16 @@ fn absolute_env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .map(|path| path.canonicalize().unwrap_or(path))
+}
+
+fn home_alias_env_path(name: &str, default_path: &Path) -> Option<PathBuf> {
+    let path = absolute_env_path(name)?;
+    let configured = path.canonicalize().ok();
+    let default = default_path.canonicalize().ok();
+    if configured.is_some() && configured == default {
+        return Some(default_path.to_path_buf());
+    }
+    Some(path)
 }
 
 fn home_dir() -> Option<PathBuf> {
