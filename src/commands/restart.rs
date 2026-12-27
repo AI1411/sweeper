@@ -377,6 +377,7 @@ fn wait_for_ports_free_with(
 
 fn spawn_restart(plan: &RestartPlan) -> anyhow::Result<u32> {
     let mut command = std::process::Command::new(&plan.program);
+    command.arg0(&plan.argv[0]);
     if !plan.environment.is_empty() {
         command.env_clear();
         for (key, value) in &plan.environment {
