@@ -102,11 +102,7 @@ fn compile_clean_rules_with_user_scope(
     let mut config_cache = HashMap::new();
     for proc in procs {
         let read_project_config = scope.is_none_or(|scope| scope.allows_project_rules(proc));
-        let context = if read_project_config {
-            infer_project_rule_context(proc)
-        } else {
-            None
-        };
+        let context = infer_project_rule_context(proc);
         let mut values = LayeredRuleValues::default();
         apply_clean_layer(
             &mut values,
@@ -116,26 +112,28 @@ fn compile_clean_rules_with_user_scope(
             true,
         );
 
-        if let Some(context) = &context {
-            let mut local_paths = Vec::new();
-            if let Some(workspace_root) = &context.workspace_root {
-                if workspace_root != &context.path {
-                    local_paths.push(workspace_root.clone());
+        if read_project_config {
+            if let Some(context) = &context {
+                let mut local_paths = Vec::new();
+                if let Some(workspace_root) = &context.workspace_root {
+                    if workspace_root != &context.path {
+                        local_paths.push(workspace_root.clone());
+                    }
                 }
-            }
-            local_paths.push(context.path.clone());
-            for root in local_paths {
-                let config_path = root.join(".sweeper.toml");
-                let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
-                    continue;
-                };
-                apply_clean_layer(
-                    &mut values,
-                    &config.clean,
-                    Some(context),
-                    &config_path.display().to_string(),
-                    true,
-                );
+                local_paths.push(context.path.clone());
+                for root in local_paths {
+                    let config_path = root.join(".sweeper.toml");
+                    let Some(config) = load_project_config(&config_path, &mut config_cache)? else {
+                        continue;
+                    };
+                    apply_clean_layer(
+                        &mut values,
+                        &config.clean,
+                        Some(context),
+                        &config_path.display().to_string(),
+                        true,
+                    );
+                }
             }
         }
 
@@ -522,6 +520,27 @@ mod tests {
         fs::write(root.join(".sweeper.toml"), "[clean\n").unwrap();
         let mut user = SweeperConfig::default();
         user.clean.exclude_processes = vec!["node".into()];
+        let proc = proc_with_cwd(10, "node", None, root.to_str().unwrap());
+        let scope = CleanRuleScope {
+            owners: HashMap::from([(10, 1001)]),
+            current_uid: 1000,
+        };
+        let compiled =
+            compile_clean_rules_with_user_scope(&[proc], &user, "user-config", Some(&scope))
+                .unwrap();
+        assert_eq!(compiled.exclusions[&10].action, "excluded_process");
+    }
+
+    #[test]
+    fn user_project_rule_applies_to_other_user_process() {
+        let (_dir, root) = project_fixture();
+        fs::write(root.join(".sweeper.toml"), "[clean\n").unwrap();
+        let mut user = SweeperConfig::default();
+        user.clean.project_rules = vec![ProjectCleanRule {
+            project: "repo".into(),
+            exclude_processes: vec!["node".into()],
+            ..ProjectCleanRule::default()
+        }];
         let proc = proc_with_cwd(10, "node", None, root.to_str().unwrap());
         let scope = CleanRuleScope {
             owners: HashMap::from([(10, 1001)]),
