@@ -1,9 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
-
-use crate::json_output::emit_json;
+use crate::json_output::{emit_json, WatchEventJson};
 use crate::process::list::list_processes;
 use crate::process::ports::{clear_port_cache, pids_for_port};
 use crate::sanitize::sanitize_cli;
@@ -33,16 +31,6 @@ pub struct WatchOptions {
     pub timeout_secs: Option<u64>,
     pub quiet: bool,
     pub json: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WatchEventJson {
-    pub event: String,
-    pub port: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pid: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub process: Option<String>,
 }
 
 pub trait PortWatchResolver {

@@ -7,12 +7,11 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use serde::Serialize;
-
 use crate::commands::confirm::confirm_read;
 #[cfg(test)]
 use crate::commands::select::parse_selection;
 use crate::commands::select::{prompt_selection, ParseHigh};
+use crate::json_output::{emit_json, RestartJson};
 use crate::kill_flow::{self, ForcePrompt, KillUi, PlannedKill};
 use crate::process::guard::KillGuard;
 use crate::process::kill::KillOutcome;
@@ -435,28 +434,6 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[derive(Debug, Serialize)]
-struct RestartJson {
-    query: String,
-    kind: String,
-    dry_run: bool,
-    status: String,
-    pid: u32,
-    name: String,
-    ports: Vec<u16>,
-    signal: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cwd: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    kill_outcome: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    new_pid: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
 pub fn run_restart(
     target: &str,
     force: bool,
@@ -824,7 +801,7 @@ fn output_result(
             new_pid: execution.new_pid,
             error: execution.error.clone(),
         };
-        return crate::json_output::emit_json(&payload);
+        return emit_json(&payload);
     }
 
     match execution.status {

@@ -502,3 +502,130 @@ impl CacheJson {
         })
     }
 }
+
+#[derive(Debug, Serialize)]
+pub struct CacheCleanCandidateJson {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub approximate: bool,
+    pub method: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CacheCleanResultJson {
+    pub name: String,
+    pub path: String,
+    pub method: String,
+    pub status: String,
+    pub size_before_bytes: u64,
+    pub size_after_bytes: u64,
+    pub freed_bytes: u64,
+    pub skipped_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped_samples: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CacheCleanSkippedJson {
+    pub name: String,
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CacheCleanJson {
+    pub dry_run: bool,
+    pub status: String,
+    pub candidates: Vec<CacheCleanCandidateJson>,
+    pub total_size_bytes: u64,
+    pub results: Vec<CacheCleanResultJson>,
+    pub freed_bytes: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<CacheCleanSkippedJson>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiskPruneCandidateJson {
+    pub category: String,
+    pub label: String,
+    pub estimated_reclaimable_bytes: u64,
+    pub target_count: Option<u64>,
+    pub count_approximate: bool,
+    pub command: String,
+    pub selected_by_default: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiskPruneResultJson {
+    pub category: String,
+    pub status: String,
+    pub command: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiskPruneJson {
+    pub dry_run: bool,
+    pub status: String,
+    pub candidates: Vec<DiskPruneCandidateJson>,
+    pub results: Vec<DiskPruneResultJson>,
+    pub before_total_bytes: u64,
+    pub after_total_bytes: Option<u64>,
+    pub freed_bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RestartJson {
+    pub query: String,
+    pub kind: String,
+    pub dry_run: bool,
+    pub status: String,
+    pub pid: u32,
+    pub name: String,
+    pub ports: Vec<u16>,
+    pub signal: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kill_outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DoctorJson {
+    pub checks: Vec<DiagnosticCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WatchEventJson {
+    pub event: String,
+    pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStatus {
+    Pass,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiagnosticCheck {
+    pub name: String,
+    pub status: CheckStatus,
+    pub message: String,
+}

@@ -1,8 +1,6 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal};
 
-use serde::Serialize;
-
 use crate::cache::{
     cache_provider_specs, clean_cache_entry, collect_caches_fresh, collect_caches_scanned,
     format_cache_report, invalidate_scan_cache, validate_clean_root, CacheCleanResult,
@@ -12,7 +10,10 @@ use crate::commands::confirm::confirm_read;
 #[cfg(test)]
 use crate::commands::select::parse_selection;
 use crate::commands::select::{prompt_selection, ParseHigh};
-use crate::json_output::{emit_json, CacheJson};
+use crate::json_output::{
+    emit_json, CacheCleanCandidateJson, CacheCleanJson, CacheCleanResultJson,
+    CacheCleanSkippedJson, CacheJson,
+};
 use crate::memory::{format_bytes, format_estimate};
 use crate::sanitize::sanitize_cli;
 use crate::style;
@@ -24,50 +25,6 @@ pub fn run_cache(json: bool) -> anyhow::Result<()> {
     }
     print!("{}", format_cache_report(&scan.entries));
     Ok(())
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanCandidateJson {
-    name: String,
-    path: String,
-    size_bytes: u64,
-    approximate: bool,
-    method: String,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanResultJson {
-    name: String,
-    path: String,
-    method: String,
-    status: String,
-    size_before_bytes: u64,
-    size_after_bytes: u64,
-    freed_bytes: u64,
-    skipped_count: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    skipped_samples: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    errors: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanSkippedJson {
-    name: String,
-    path: String,
-    reason: String,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanJson {
-    dry_run: bool,
-    status: String,
-    candidates: Vec<CacheCleanCandidateJson>,
-    total_size_bytes: u64,
-    results: Vec<CacheCleanResultJson>,
-    freed_bytes: u64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    skipped: Vec<CacheCleanSkippedJson>,
 }
 
 pub fn run_cache_clean(

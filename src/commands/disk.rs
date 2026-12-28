@@ -1,13 +1,13 @@
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal};
 
-use serde::Serialize;
-
 use crate::commands::confirm::confirm_read;
 use crate::commands::select::{prompt_selection, ParseHigh};
 use crate::disk::{collect_docker_disk_report, docker_disk_available, DockerDiskReport};
 use crate::external::{self, Tool};
-use crate::json_output::{emit_json, DiskJson};
+use crate::json_output::{
+    emit_json, DiskJson, DiskPruneCandidateJson, DiskPruneJson, DiskPruneResultJson,
+};
 use crate::memory::format_bytes;
 use crate::sanitize::sanitize_cli;
 use crate::style;
@@ -176,37 +176,6 @@ impl DiskPruneResultStatus {
             Self::Failed => "failed",
         }
     }
-}
-
-#[derive(Debug, Serialize)]
-struct DiskPruneCandidateJson {
-    category: String,
-    label: String,
-    estimated_reclaimable_bytes: u64,
-    target_count: Option<u64>,
-    count_approximate: bool,
-    command: String,
-    selected_by_default: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct DiskPruneResultJson {
-    category: String,
-    status: String,
-    command: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    output: String,
-}
-
-#[derive(Debug, Serialize)]
-struct DiskPruneJson {
-    dry_run: bool,
-    status: String,
-    candidates: Vec<DiskPruneCandidateJson>,
-    results: Vec<DiskPruneResultJson>,
-    before_total_bytes: u64,
-    after_total_bytes: Option<u64>,
-    freed_bytes: u64,
 }
 
 pub fn run_disk_prune(
