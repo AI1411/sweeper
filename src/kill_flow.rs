@@ -395,6 +395,7 @@ mod tests {
 
     fn proc(pid: u32) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: format!("worker-{pid}"),

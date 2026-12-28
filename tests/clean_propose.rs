@@ -16,6 +16,7 @@ fn proc(
     command: Option<&str>,
 ) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid,
         name: name.into(),
@@ -33,6 +34,7 @@ fn proc(
 
 fn zombie(pid: u32, ppid: u32, name: &str, run_time_secs: u64) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid,
         name: name.into(),

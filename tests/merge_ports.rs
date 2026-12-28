@@ -3,6 +3,7 @@ use sweeper::ProcessInfo;
 
 fn proc(pid: u32, name: &str) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 1,
         name: name.into(),

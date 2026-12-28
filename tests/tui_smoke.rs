@@ -14,6 +14,7 @@ fn ctrl(code: char) -> KeyEvent {
 
 fn proc(pid: u32, name: &str, ports: Vec<u16>) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 1,
         name: name.into(),
@@ -132,6 +133,7 @@ fn p_toggles_ports_only_filter() {
 #[test]
 fn k_shows_kill_preview_in_status() {
     let mut app = App::with_processes(vec![ProcessInfo {
+        uid: None,
         pid: 4812,
         ppid: 1,
         name: "node".into(),

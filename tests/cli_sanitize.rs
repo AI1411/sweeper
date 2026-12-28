@@ -29,6 +29,7 @@ fn assert_no_controls(text: &str) {
 
 fn proc(name: &str, command: Option<&str>, cwd: Option<&str>) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid: 4242,
         ppid: 1,
         name: name.into(),

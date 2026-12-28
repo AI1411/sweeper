@@ -1,7 +1,7 @@
 mod app;
 pub mod ui;
 
-pub use app::App;
+pub use app::{App, PendingKill};
 
 pub mod resources;
 
@@ -319,7 +319,7 @@ fn handle_key<B: Backend>(
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(pending) = app.take_pending_kill() {
-                    begin_kill(app, pending.force, pending.tree, tx);
+                    begin_kill(app, pending, tx);
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -597,8 +597,12 @@ impl KillUi for TuiKillUi {
     }
 }
 
-fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
-    let roots = app.pids_to_kill();
+fn begin_kill(app: &mut App, pending: PendingKill, tx: &mpsc::Sender<Msg>) {
+    let PendingKill {
+        force,
+        tree,
+        pids: roots,
+    } = pending;
     if roots.is_empty() {
         app.status = "Nothing to kill".into();
         app.mark_dirty();
@@ -652,6 +656,7 @@ fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
 
 fn unknown_process(pid: u32) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 0,
         name: "?".into(),
@@ -887,6 +892,7 @@ mod tests {
 
     fn fixture_proc() -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid: 2_000_000_123,
             ppid: 1,
             name: "fixture-worker".into(),

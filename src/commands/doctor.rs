@@ -1,33 +1,13 @@
 use std::path::Path;
 
-use serde::Serialize;
-
 use crate::external::{self, Resolution, Tool};
 use crate::history::history_path;
-use crate::json_output::emit_json;
+use crate::json_output::{emit_json, DoctorJson};
+
+pub use crate::json_output::{CheckStatus, DiagnosticCheck};
 use crate::process::ports_native;
 use crate::process::protect::protect_config_path;
 use crate::style;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CheckStatus {
-    Pass,
-    Warn,
-    Fail,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DiagnosticCheck {
-    pub name: String,
-    pub status: CheckStatus,
-    pub message: String,
-}
-
-#[derive(Debug, Serialize)]
-struct DoctorJson {
-    checks: Vec<DiagnosticCheck>,
-}
 
 pub fn run_doctor(json: bool) -> anyhow::Result<()> {
     let checks = collect_checks();

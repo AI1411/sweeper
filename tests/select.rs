@@ -5,6 +5,7 @@ use sweeper::process::ProcessInfo;
 
 fn proc(pid: u32, name: &str, ports: Vec<u16>, cwd: Option<&str>) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 1,
         name: name.into(),

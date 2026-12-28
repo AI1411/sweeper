@@ -22,6 +22,8 @@ pub struct ProcessInfo {
     pub start_time: u64,
     /// True when the kernel reports the process as zombie.
     pub is_zombie: bool,
+    /// Numeric owner uid when the scan captured it; `None` when unknown.
+    pub uid: Option<u32>,
 }
 
 impl ProcessInfo {

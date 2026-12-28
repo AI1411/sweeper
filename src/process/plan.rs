@@ -131,6 +131,7 @@ mod tests {
 
     fn proc(pid: u32, name: &str) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: name.into(),
@@ -168,6 +169,7 @@ mod tests {
     fn plan_tree_includes_child() {
         let procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 10,
                 ppid: 1,
                 name: "node".into(),
@@ -182,6 +184,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 11,
                 ppid: 10,
                 name: "worker".into(),

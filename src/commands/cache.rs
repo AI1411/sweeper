@@ -1,7 +1,5 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write};
-
-use serde::Serialize;
+use std::io::{BufRead, IsTerminal};
 
 use crate::cache::{
     cache_provider_specs, clean_cache_entry, collect_caches_fresh, collect_caches_scanned,
@@ -9,8 +7,13 @@ use crate::cache::{
     CacheCleanStatus, CacheEntry, CacheProviderSpec,
 };
 use crate::commands::confirm::confirm_read;
-use crate::commands::select::{parse_selection, ParseHigh};
-use crate::json_output::{emit_json, CacheJson};
+#[cfg(test)]
+use crate::commands::select::parse_selection;
+use crate::commands::select::{prompt_selection, ParseHigh};
+use crate::json_output::{
+    emit_json, CacheCleanCandidateJson, CacheCleanJson, CacheCleanResultJson,
+    CacheCleanSkippedJson, CacheJson,
+};
 use crate::memory::{format_bytes, format_estimate};
 use crate::sanitize::sanitize_cli;
 use crate::style;
@@ -22,50 +25,6 @@ pub fn run_cache(json: bool) -> anyhow::Result<()> {
     }
     print!("{}", format_cache_report(&scan.entries));
     Ok(())
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanCandidateJson {
-    name: String,
-    path: String,
-    size_bytes: u64,
-    approximate: bool,
-    method: String,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanResultJson {
-    name: String,
-    path: String,
-    method: String,
-    status: String,
-    size_before_bytes: u64,
-    size_after_bytes: u64,
-    freed_bytes: u64,
-    skipped_count: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    skipped_samples: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    errors: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanSkippedJson {
-    name: String,
-    path: String,
-    reason: String,
-}
-
-#[derive(Debug, Serialize)]
-struct CacheCleanJson {
-    dry_run: bool,
-    status: String,
-    candidates: Vec<CacheCleanCandidateJson>,
-    total_size_bytes: u64,
-    results: Vec<CacheCleanResultJson>,
-    freed_bytes: u64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    skipped: Vec<CacheCleanSkippedJson>,
 }
 
 pub fn run_cache_clean(
@@ -261,20 +220,13 @@ fn choose_cache_indices(
     if assume_yes || total == 1 || !is_terminal {
         return Ok((0..total).collect());
     }
-    print!(
-        "Clean which caches? (1-{total}, all, q) {} ",
-        style::dim("[1,2,...]")
-    );
-    std::io::stdout().flush()?;
-    let mut input = String::new();
-    reader.read_line(&mut input)?;
-    match parse_selection(&input, total, ParseHigh::None) {
-        Some(indices) => Ok(indices),
-        None => {
-            println!("{}", style::warn("Invalid selection."));
-            Ok(Vec::new())
-        }
-    }
+    prompt_selection(
+        &format!("Clean which caches? (1-{total}, all, q)"),
+        total,
+        ParseHigh::None,
+        reader,
+    )
+    .map(|indices| indices.unwrap_or_default())
 }
 
 fn clean_selected_caches(

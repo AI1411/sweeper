@@ -401,6 +401,7 @@ mod tests {
 
     fn proc(pid: u32, name: &str, cwd: Option<&str>, command: Option<&str>) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: name.into(),
@@ -595,6 +596,7 @@ mod tests {
             Some(argv.join(" "))
         };
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: "node".into(),

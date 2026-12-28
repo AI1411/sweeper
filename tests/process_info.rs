@@ -3,6 +3,7 @@ use sweeper::ProcessInfo;
 #[test]
 fn memory_mb_converts_bytes() {
     let p = ProcessInfo {
+        uid: None,
         pid: 1,
         ppid: 0,
         name: "x".into(),
