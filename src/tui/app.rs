@@ -19,10 +19,14 @@ pub enum ViewMode {
 }
 
 /// Kill parameters awaiting TUI confirmation ([y/N]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `pids` is captured when the confirmation opens so a refresh cannot retarget
+/// a confirmed kill onto whatever happens to sit under the cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingKill {
     pub force: bool,
     pub tree: bool,
+    pub pids: Vec<u32>,
 }
 
 /// Marker that a confirmed kill is running off the UI thread.
@@ -142,12 +146,13 @@ impl App {
     }
 
     pub fn request_kill_confirm(&mut self, force: bool, tree: bool) {
-        if self.pids_to_kill().is_empty() {
+        let pids = self.pids_to_kill();
+        if pids.is_empty() {
             self.status = "Nothing to kill".into();
             self.confirming_kill = None;
             return;
         }
-        self.confirming_kill = Some(PendingKill { force, tree });
+        self.confirming_kill = Some(PendingKill { force, tree, pids });
         self.status = format!("{} | Confirm kill? [y/N]", self.format_kill_preview(tree));
         self.mark_dirty();
     }
@@ -1158,7 +1163,8 @@ mod tests {
             app.confirming_kill,
             Some(PendingKill {
                 force: false,
-                tree: true
+                tree: true,
+                pids: vec![1]
             })
         );
         assert!(app.status.contains("Confirm kill?"));
@@ -1190,7 +1196,8 @@ mod tests {
             pending,
             Some(PendingKill {
                 force: true,
-                tree: true
+                tree: true,
+                pids: vec![1]
             })
         );
         assert!(!app.is_confirming_kill());
