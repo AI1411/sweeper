@@ -151,8 +151,10 @@ pub enum InitProcess {
 /// Init process for the OS this binary was built for.
 mod detect;
 mod display;
+mod eval;
 mod score;
 
 pub use detect::*;
 pub use display::*;
+pub use eval::*;
 pub use score::*;

@@ -1,11 +1,11 @@
 use crate::clean::{
-    apply_excludes, confidence_level, format_age, format_command_snippet, format_reasons_display,
-    propose_leftovers, propose_leftovers_with_stale_policies, summarize, zombie_notices,
+    confidence_level, evaluate_clean, format_age, format_command_snippet, format_reasons_display,
+    summarize, zombie_notices,
     CleanSummary, Reason, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};
-use crate::config::rules::{compile_clean_rules, CleanRuleDecision};
+use crate::config::rules::CleanRuleDecision;
 use crate::disk::collect_docker_disk_report;
 use crate::json_output::{
     emit_json, CleanCandidateJson, CleanJson, CleanOrbstackReclaimJson, CleanSummaryJson,
@@ -34,8 +34,8 @@ pub fn run_clean(
     let mut procs = list_processes_with_cpu();
     let ports = listening_ports().unwrap_or_default();
     merge_ports(&mut procs, &ports);
-    let compiled_rules = match compile_clean_rules(&procs, allow_other_users) {
-        Ok(rules) => rules,
+    let evaluation = match evaluate_clean(&procs, &ports, exclude, allow_other_users) {
+        Ok(evaluation) => evaluation,
         Err(error) => {
             eprintln!("{}", style::warn(sanitize_cli(&error)));
             eprintln!(
@@ -45,39 +45,8 @@ pub fn run_clean(
             return crate::exit_code::finish(crate::exit_code::USAGE);
         }
     };
-    let default_proposals = propose_leftovers(&procs, &ports);
-    let ruled_proposals =
-        propose_leftovers_with_stale_policies(&procs, &ports, &compiled_rules.stale_policies);
-    let relevant_rule_pids = default_proposals
-        .iter()
-        .chain(ruled_proposals.iter())
-        .map(|candidate| candidate.process.pid)
-        .collect::<std::collections::HashSet<_>>();
-    let mut rule_decisions = Vec::new();
-    let mut proposals = Vec::new();
-    for candidate in ruled_proposals {
-        if let Some(decision) = compiled_rules.exclusions.get(&candidate.process.pid) {
-            rule_decisions.push(decision.clone());
-        } else {
-            proposals.push(candidate);
-        }
-    }
-    for decisions in compiled_rules.scalar_decisions.values() {
-        for decision in decisions {
-            if relevant_rule_pids.contains(&decision.pid) {
-                rule_decisions.push(decision.clone());
-            }
-        }
-    }
-    rule_decisions.sort_by(|a, b| {
-        a.pid
-            .cmp(&b.pid)
-            .then_with(|| a.action.cmp(&b.action))
-            .then_with(|| a.source.cmp(&b.source))
-    });
-    rule_decisions.dedup();
-    let excludes = crate::config::effective_clean_excludes(exclude);
-    proposals = apply_excludes(proposals, &excludes);
+    let rule_decisions = evaluation.rule_decisions;
+    let proposals = evaluation.proposals;
     let notices = zombie_notices(&procs);
 
     let mut summary = summarize(&proposals);

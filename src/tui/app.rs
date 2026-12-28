@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use ratatui::widgets::TableState;
 
-use crate::clean::{confidence_level, propose_leftovers, CleanCandidate};
+use crate::clean::{confidence_level, evaluate_clean, propose_leftovers, CleanCandidate};
+use crate::sanitize::sanitize_cli;
 use crate::memory::{format_bytes, format_estimate};
 use crate::process::list::{ProcessSnapshot, SortMode};
 use crate::process::tree::{layout_tree_rows, TreeRow};
@@ -372,7 +373,15 @@ impl App {
     }
 
     pub fn refresh_clean_proposals(&mut self) {
-        self.clean_proposals = propose_leftovers(&self.processes, &self.last_ports);
+        match evaluate_clean(&self.processes, &self.last_ports, &[], self.allow_other_users) {
+            Ok(evaluation) => {
+                self.clean_proposals = evaluation.proposals;
+            }
+            Err(error) => {
+                self.status = format!("Clean rules: {}", sanitize_cli(&error));
+                self.clean_proposals = propose_leftovers(&self.processes, &self.last_ports);
+            }
+        }
         self.refilter_clean();
     }
 
