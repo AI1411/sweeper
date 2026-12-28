@@ -3,12 +3,12 @@ use std::collections::HashSet;
 use ratatui::widgets::TableState;
 
 use crate::clean::{confidence_level, evaluate_clean, propose_leftovers, CleanCandidate};
-use crate::sanitize::sanitize_cli;
 use crate::memory::{format_bytes, format_estimate};
 use crate::process::list::{ProcessSnapshot, SortMode};
 use crate::process::tree::{layout_tree_rows, TreeRow};
 use crate::process::ProcessInfo;
 use crate::project::{group_projects, summarize_group, ProjectGroup};
+use crate::sanitize::sanitize_cli;
 use crate::tui::resources::{load_resource_snapshot, ResourcePanel, ResourceSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,7 +373,12 @@ impl App {
     }
 
     pub fn refresh_clean_proposals(&mut self) {
-        match evaluate_clean(&self.processes, &self.last_ports, &[], self.allow_other_users) {
+        match evaluate_clean(
+            &self.processes,
+            &self.last_ports,
+            &[],
+            self.allow_other_users,
+        ) {
             Ok(evaluation) => {
                 self.clean_proposals = evaluation.proposals;
             }
@@ -946,6 +951,7 @@ mod tests {
 
     fn proc(pid: u32, name: &str, ports: Vec<u16>) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: name.into(),
@@ -1023,6 +1029,7 @@ mod tests {
             proc(1, "next-server", vec![]),
             proc(2, "nginx", vec![]),
             ProcessInfo {
+                uid: None,
                 pid: 3,
                 ppid: 1,
                 name: "launchd".into(),
@@ -1091,6 +1098,7 @@ mod tests {
     #[test]
     fn kill_preview_single_process() {
         let mut app = App::with_processes(vec![ProcessInfo {
+            uid: None,
             pid: 4812,
             ppid: 1,
             name: "node".into(),
@@ -1171,6 +1179,7 @@ mod tests {
     #[test]
     fn detail_panel_lines() {
         let mut app = App::with_processes(vec![ProcessInfo {
+            uid: None,
             pid: 4812,
             ppid: 4701,
             name: "node".into(),
@@ -1197,6 +1206,7 @@ mod tests {
         let procs = vec![
             proc(1, "zsh", vec![]),
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "bun".into(),
@@ -1211,6 +1221,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 3,
                 ppid: 2,
                 name: "node".into(),
@@ -1286,6 +1297,7 @@ mod tests {
     fn tree_view_reorders_rows_by_ppid() {
         let procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "init".into(),
@@ -1300,6 +1312,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 10,
                 ppid: 1,
                 name: "node".into(),
@@ -1314,6 +1327,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 11,
                 ppid: 10,
                 name: "vite".into(),

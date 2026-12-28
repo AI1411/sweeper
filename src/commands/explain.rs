@@ -132,7 +132,8 @@ pub fn run_explain(target: &str, json: bool, allow_other_users: bool) -> anyhow:
         return crate::exit_code::no_match();
     }
 
-    let candidates = match evaluate_clean_scoped(&procs, &ports, &[], allow_other_users, &selected) {
+    let candidates = match evaluate_clean_scoped(&procs, &ports, &[], allow_other_users, &selected)
+    {
         Ok(evaluation) => evaluation.proposals,
         Err(error) => {
             eprintln!("{}", style::warn(sanitize_cli(&error)));
@@ -432,6 +433,7 @@ mod tests {
 
     fn proc(pid: u32, ppid: u32, name: &str) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid,
             name: name.into(),

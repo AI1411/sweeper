@@ -652,6 +652,7 @@ fn begin_kill(app: &mut App, force: bool, tree: bool, tx: &mpsc::Sender<Msg>) {
 
 fn unknown_process(pid: u32) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 0,
         name: "?".into(),
@@ -887,6 +888,7 @@ mod tests {
 
     fn fixture_proc() -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid: 2_000_000_123,
             ppid: 1,
             name: "fixture-worker".into(),

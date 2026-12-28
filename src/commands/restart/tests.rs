@@ -1,7 +1,7 @@
 use super::*;
 use std::ffi::OsString;
-use std::path::Path;
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::process::kill::KillOutcome;
@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 fn proc(argv: Vec<String>, cwd: Option<String>) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid: 123,
         ppid: 1,
         name: "python3".into(),
@@ -210,8 +211,7 @@ fn dry_run_happens_before_confirmation_and_kill() {
 
 #[test]
 fn port_wait_times_out() {
-    let err =
-        wait_for_ports_free_with(&[3000], |_| Ok(vec![123]), 3, Duration::ZERO).unwrap_err();
+    let err = wait_for_ports_free_with(&[3000], |_| Ok(vec![123]), 3, Duration::ZERO).unwrap_err();
     assert!(err.to_string().contains("timed out"), "{err}");
     assert!(err.to_string().contains(":3000"), "{err}");
 }

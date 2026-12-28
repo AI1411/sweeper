@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 use super::types::ProcessInfo;
 
@@ -11,19 +11,37 @@ pub struct ProcessSnapshot {
 
 impl ProcessSnapshot {
     pub fn new() -> Self {
-        let mut sys = System::new_all().expect("sysinfo failed to initialize");
-        sys.refresh_processes(ProcessesToUpdate::All, true);
+        let sys = System::new_all().expect("sysinfo failed to initialize");
         Self { sys }
     }
 
     pub fn list_processes(&mut self) -> Vec<ProcessInfo> {
-        self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        self.refresh();
         sorted_process_list(&self.sys)
     }
 
     pub fn refresh_process_list(&mut self, procs: &mut Vec<ProcessInfo>) {
-        self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        self.refresh();
         reconcile_process_list(procs, &self.sys);
+    }
+
+    /// Incremental refresh matching the default kind, plus one-time capture of
+    /// user/cwd/cmd for processes that appear after the initial scan so clean
+    /// rule evaluation sees the same data as the one-shot CLI scan.
+    fn refresh(&mut self) {
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_memory()
+                .with_cpu()
+                .with_disk_usage()
+                .with_exe(UpdateKind::OnlyIfNotSet)
+                .with_tasks()
+                .with_user(UpdateKind::OnlyIfNotSet)
+                .with_cwd(UpdateKind::OnlyIfNotSet)
+                .with_cmd(UpdateKind::OnlyIfNotSet),
+        );
     }
 }
 
@@ -58,6 +76,7 @@ fn process_info_from_sys(pid: sysinfo::Pid, proc_: &sysinfo::Process) -> Process
         run_time_secs: proc_.run_time(),
         start_time: proc_.start_time(),
         is_zombie: matches!(proc_.status(), ProcessStatus::Zombie),
+        uid: proc_.user_id().map(|uid| **uid),
     }
 }
 
@@ -86,6 +105,7 @@ fn reconcile_process_list(procs: &mut Vec<ProcessInfo>, sys: &System) {
             p.run_time_secs = fresh.run_time_secs;
             p.start_time = fresh.start_time;
             p.is_zombie = fresh.is_zombie;
+            p.uid = fresh.uid;
         }
     }
 
@@ -493,6 +513,7 @@ mod tests {
     fn sort_cpu_desc_orders_by_cpu() {
         let mut procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "a".into(),
@@ -507,6 +528,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "b".into(),
@@ -529,6 +551,7 @@ mod tests {
     fn sort_memory_desc_orders_by_memory() {
         let mut procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "a".into(),
@@ -543,6 +566,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "b".into(),
@@ -565,6 +589,7 @@ mod tests {
     fn sort_name_asc_orders_alphabetically() {
         let mut procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "zebra".into(),
@@ -579,6 +604,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "alpha".into(),
@@ -601,6 +627,7 @@ mod tests {
     fn sort_port_first_orders_by_lowest_port() {
         let mut procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "a".into(),
@@ -615,6 +642,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "b".into(),
@@ -643,6 +671,7 @@ mod tests {
     fn sort_processes_for_display_orders_listeners_first() {
         let mut procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "bash".into(),
@@ -657,6 +686,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "node".into(),
@@ -722,6 +752,7 @@ mod tests {
 
     fn fixture_proc(pid: u32, name: &str, command: Option<&str>) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: name.into(),

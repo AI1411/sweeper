@@ -81,7 +81,10 @@ pub(super) fn split_environment_entry(entry: &OsStr) -> Option<(OsString, OsStri
     ))
 }
 
-pub(super) fn environment_value<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a OsStr> {
+pub(super) fn environment_value<'a>(
+    environment: &'a [(OsString, OsString)],
+    key: &str,
+) -> Option<&'a OsStr> {
     environment
         .iter()
         .find(|(name, _)| name.as_bytes() == key.as_bytes())

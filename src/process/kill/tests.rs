@@ -814,10 +814,9 @@ fn observed_zombie(pid: u32) -> bool {
     #[cfg(not(target_os = "linux"))]
     {
         let pid_arg = pid.to_string();
-        let Ok(output) = crate::external::output(
-            crate::external::Tool::Ps,
-            &["-o", "stat=", "-p", &pid_arg],
-        ) else {
+        let Ok(output) =
+            crate::external::output(crate::external::Tool::Ps, &["-o", "stat=", "-p", &pid_arg])
+        else {
             return false;
         };
         String::from_utf8_lossy(&output.stdout)

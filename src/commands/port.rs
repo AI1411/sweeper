@@ -33,6 +33,7 @@ fn process_for_port_kill(pid: u32, procs: &[ProcessInfo], targets: &[PortTarget]
 
 fn unknown_process(pid: u32) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid,
         ppid: 0,
         name: "?".into(),
@@ -50,6 +51,7 @@ fn unknown_process(pid: u32) -> ProcessInfo {
 
 fn target_as_process(t: &PortTarget) -> ProcessInfo {
     let mut p = t.info.clone().unwrap_or_else(|| ProcessInfo {
+        uid: None,
         pid: t.pid,
         ppid: 0,
         name: "?".into(),

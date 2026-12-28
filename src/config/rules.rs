@@ -57,7 +57,14 @@ pub fn compile_clean_rules(
     let scope = if allow_other_users || procs.is_empty() {
         None
     } else {
-        let (_, owners) = crate::process::guard::process_index();
+        // Owner uids are captured by the initial process scan, so the rule
+        // scope is derived from `procs` directly instead of re-enumerating
+        // every process. A missing uid cannot match the current euid, which
+        // keeps unknown-owner processes out of project rules.
+        let owners = procs
+            .iter()
+            .filter_map(|proc| proc.uid.map(|uid| (proc.pid, uid)))
+            .collect();
         Some(CleanRuleScope {
             owners,
             current_uid: nix::unistd::geteuid().as_raw(),
@@ -100,9 +107,10 @@ fn compile_clean_rules_with_user_scope(
 ) -> Result<CompiledCleanRules, String> {
     let mut compiled = CompiledCleanRules::default();
     let mut config_cache = HashMap::new();
+    let mut workspace_cache = HashMap::new();
     for proc in procs {
         let read_project_config = scope.is_none_or(|scope| scope.allows_project_rules(proc));
-        let context = infer_project_rule_context(proc);
+        let context = infer_project_rule_context_memo(proc, &mut workspace_cache);
         let mut values = LayeredRuleValues::default();
         apply_clean_layer(
             &mut values,
@@ -362,9 +370,32 @@ fn load_project_config(
 }
 
 pub fn infer_project_rule_context(proc: &ProcessInfo) -> Option<ProjectRuleContext> {
+    infer_project_rule_context_memo(proc, &mut HashMap::new())
+}
+
+/// [`infer_project_rule_context`] with memoized workspace detection.
+///
+/// Workspace inference walks up to 8 directories per process reading marker
+/// files; project mates share the same paths, so cache per directory within
+/// one compile pass.
+fn infer_project_rule_context_memo(
+    proc: &ProcessInfo,
+    workspace_cache: &mut HashMap<String, Option<crate::project::workspace::WorkspaceInfo>>,
+) -> Option<ProjectRuleContext> {
+    fn workspace_memo(
+        path: &Path,
+        cache: &mut HashMap<String, Option<crate::project::workspace::WorkspaceInfo>>,
+    ) -> Option<crate::project::workspace::WorkspaceInfo> {
+        let key = path.to_string_lossy().into_owned();
+        cache
+            .entry(key.clone())
+            .or_insert_with(|| infer_workspace_package(&key))
+            .clone()
+    }
+
     let (inferred_name, path) = infer_project(proc)?;
     let inferred_path = PathBuf::from(path);
-    let workspace = infer_workspace_package(&inferred_path.to_string_lossy());
+    let workspace = workspace_memo(&inferred_path, workspace_cache);
     let mut additional_names = Vec::new();
     let mut additional_paths = Vec::new();
     let (name, path, workspace_root, workspace_name, package_relative_path) =
@@ -372,7 +403,7 @@ pub fn infer_project_rule_context(proc: &ProcessInfo) -> Option<ProjectRuleConte
             let root = workspace.workspace_root;
             let path = nearest_project_root_within(&inferred_path, &root)
                 .unwrap_or_else(|| inferred_path.clone());
-            let workspace_name = infer_workspace_package(&root.to_string_lossy())
+            let workspace_name = workspace_memo(&root, workspace_cache)
                 .map(|root_info| root_info.display_name)
                 .or_else(|| {
                     root.file_name()
@@ -491,6 +522,7 @@ mod tests {
 
     fn proc_with_cwd(pid: u32, name: &str, command: Option<&str>, cwd: &str) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: name.into(),

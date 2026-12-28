@@ -557,6 +557,7 @@ fn command_inside_project(p: &ProcessInfo) -> bool {
 
 fn project_probe(cwd: Option<&str>, argv: &[String]) -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid: 0,
         ppid: 0,
         name: String::new(),
@@ -654,6 +655,7 @@ mod tests {
         command: Option<&str>,
     ) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid,
             name: name.into(),
@@ -671,6 +673,7 @@ mod tests {
 
     fn zombie_proc(pid: u32, ppid: u32, name: &str, run_time_secs: u64) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid,
             name: name.into(),

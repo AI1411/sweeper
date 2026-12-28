@@ -128,6 +128,7 @@ mod tests {
     use super::*;
     fn proc(pid: u32, ppid: u32, name: &str) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid,
             name: name.into(),

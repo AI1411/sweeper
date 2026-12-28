@@ -1,7 +1,6 @@
 use crate::clean::{
     confidence_level, evaluate_clean, format_age, format_command_snippet, format_reasons_display,
-    summarize, zombie_notices,
-    CleanSummary, Reason, ZombieNotice,
+    summarize, zombie_notices, CleanSummary, Reason, ZombieNotice,
 };
 use crate::commands::confirm::confirm;
 use crate::commands::select::{confirm_or_pick, parse_selection, ParseHigh};

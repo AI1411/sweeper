@@ -186,6 +186,7 @@ mod tests {
 
     fn proc(pid: u32, cpu: f32, mem: u64) -> ProcessInfo {
         ProcessInfo {
+            uid: None,
             pid,
             ppid: 1,
             name: format!("p{pid}"),

@@ -280,6 +280,7 @@ mod tests {
 
     fn proc(bytes: u64) -> crate::process::ProcessInfo {
         crate::process::ProcessInfo {
+            uid: None,
             pid: 4812,
             ppid: 1,
             name: "node".into(),

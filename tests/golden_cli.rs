@@ -30,6 +30,7 @@ fn golden_compare(name: &str, actual: &str) {
 
 fn fixture_proc() -> ProcessInfo {
     ProcessInfo {
+        uid: None,
         pid: 48291,
         ppid: 4701,
         name: "node".into(),
@@ -155,6 +156,7 @@ fn golden_ports_table() {
     setup_no_color();
     let procs = vec![
         ProcessInfo {
+            uid: None,
             pid: 100,
             ppid: 1,
             name: "node".into(),
@@ -169,6 +171,7 @@ fn golden_ports_table() {
             is_zombie: false,
         },
         ProcessInfo {
+            uid: None,
             pid: 200,
             ppid: 1,
             name: "python3".into(),

@@ -37,6 +37,7 @@ mod tests {
     fn picks_largest_orbstack_candidate() {
         let procs = vec![
             ProcessInfo {
+                uid: None,
                 pid: 1,
                 ppid: 0,
                 name: "OrbStack".into(),
@@ -51,6 +52,7 @@ mod tests {
                 is_zombie: false,
             },
             ProcessInfo {
+                uid: None,
                 pid: 2,
                 ppid: 1,
                 name: "Linux".into(),
