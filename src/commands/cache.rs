@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 
 use serde::Serialize;
 
@@ -9,7 +9,9 @@ use crate::cache::{
     CacheCleanStatus, CacheEntry, CacheProviderSpec,
 };
 use crate::commands::confirm::confirm_read;
-use crate::commands::select::{parse_selection, ParseHigh};
+#[cfg(test)]
+use crate::commands::select::parse_selection;
+use crate::commands::select::{prompt_selection, ParseHigh};
 use crate::json_output::{emit_json, CacheJson};
 use crate::memory::{format_bytes, format_estimate};
 use crate::sanitize::sanitize_cli;
@@ -261,20 +263,12 @@ fn choose_cache_indices(
     if assume_yes || total == 1 || !is_terminal {
         return Ok((0..total).collect());
     }
-    print!(
-        "Clean which caches? (1-{total}, all, q) {} ",
-        style::dim("[1,2,...]")
-    );
-    std::io::stdout().flush()?;
-    let mut input = String::new();
-    reader.read_line(&mut input)?;
-    match parse_selection(&input, total, ParseHigh::None) {
-        Some(indices) => Ok(indices),
-        None => {
-            println!("{}", style::warn("Invalid selection."));
-            Ok(Vec::new())
-        }
-    }
+    prompt_selection(
+        &format!("Clean which caches? (1-{total}, all, q)"),
+        total,
+        ParseHigh::None,
+        reader,
+    )
 }
 
 fn clean_selected_caches(

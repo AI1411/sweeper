@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,9 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::commands::confirm::confirm_read;
-use crate::commands::select::{parse_selection, ParseHigh};
+#[cfg(test)]
+use crate::commands::select::parse_selection;
+use crate::commands::select::{prompt_selection, ParseHigh};
 use crate::kill_flow::{self, ForcePrompt, KillUi, PlannedKill};
 use crate::process::guard::KillGuard;
 use crate::process::kill::KillOutcome;
@@ -678,15 +680,15 @@ fn resolve_restart_process(
         );
         return Ok(RestartResolution::NoMatch);
     }
-    print!("Restart which process? (1-{}, q) ", matches.len());
-    std::io::stdout().flush()?;
-    let mut input = String::new();
-    reader.read_line(&mut input)?;
-    match parse_selection(&input, matches.len(), ParseHigh::None) {
-        Some(indices) if indices.len() == 1 => {
-            Ok(RestartResolution::Process(matches[indices[0]].clone()))
-        }
-        Some(indices) if indices.is_empty() => Ok(RestartResolution::Cancelled),
+    let indices = prompt_selection(
+        &format!("Restart which process? (1-{}, q)", matches.len()),
+        matches.len(),
+        ParseHigh::None,
+        reader,
+    )?;
+    match indices.as_slice() {
+        [index] => Ok(RestartResolution::Process(matches[*index].clone())),
+        [] => Ok(RestartResolution::Cancelled),
         _ => {
             eprintln!("{}", style::warn("Invalid selection; nothing restarted."));
             Ok(RestartResolution::NoMatch)

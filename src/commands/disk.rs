@@ -1,10 +1,10 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal};
 
 use serde::Serialize;
 
 use crate::commands::confirm::confirm_read;
-use crate::commands::select::{parse_selection, ParseHigh};
+use crate::commands::select::{prompt_selection, ParseHigh};
 use crate::disk::{collect_docker_disk_report, docker_disk_available, DockerDiskReport};
 use crate::external::{self, Tool};
 use crate::json_output::{emit_json, DiskJson};
@@ -580,24 +580,17 @@ fn is_generated_volume_name(name: &str) -> bool {
 }
 
 fn choose_prune_categories(reader: &mut dyn BufRead) -> std::io::Result<Vec<DiskPruneCategory>> {
-    print!(
-        "Prune which categories? (1-4, all, q) {} ",
-        style::dim("[1,2,...]")
-    );
-    std::io::stdout().flush()?;
-    let mut input = String::new();
-    reader.read_line(&mut input)?;
     let total = DiskPruneCategory::all().len();
-    match parse_selection(&input, total, ParseHigh::None) {
-        Some(indices) => Ok(indices
-            .into_iter()
-            .filter_map(|index| DiskPruneCategory::all().get(index).copied())
-            .collect()),
-        None => {
-            println!("{}", style::warn("Invalid selection."));
-            Ok(Vec::new())
-        }
-    }
+    let indices = prompt_selection(
+        &format!("Prune which categories? (1-{total}, all, q)"),
+        total,
+        ParseHigh::None,
+        reader,
+    )?;
+    Ok(indices
+        .into_iter()
+        .filter_map(|index| DiskPruneCategory::all().get(index).copied())
+        .collect())
 }
 
 fn run_disk_prune_json(
