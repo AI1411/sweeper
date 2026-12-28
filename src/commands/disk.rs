@@ -555,7 +555,8 @@ fn choose_prune_categories(reader: &mut dyn BufRead) -> std::io::Result<Vec<Disk
         total,
         ParseHigh::None,
         reader,
-    )?;
+    )?
+    .unwrap_or_default();
     Ok(indices
         .into_iter()
         .filter_map(|index| DiskPruneCategory::all().get(index).copied())

@@ -292,10 +292,10 @@ fn resolve_restart_process(
         ParseHigh::None,
         reader,
     )?;
-    match indices.as_slice() {
-        [index] => Ok(RestartResolution::Process(matches[*index].clone())),
-        [] => Ok(RestartResolution::Cancelled),
-        _ => {
+    match indices.as_deref() {
+        Some([index]) => Ok(RestartResolution::Process(matches[*index].clone())),
+        Some([]) => Ok(RestartResolution::Cancelled),
+        Some(_) | None => {
             eprintln!("{}", style::warn("Invalid selection; nothing restarted."));
             Ok(RestartResolution::NoMatch)
         }

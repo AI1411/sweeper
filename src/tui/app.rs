@@ -56,6 +56,7 @@ pub struct App {
     pub project_groups: Vec<ProjectGroup>,
     pub expanded_project: Option<usize>,
     pub clean_proposals: Vec<CleanCandidate>,
+    pub clean_rules_error: Option<String>,
     pub clean_filtered: Vec<usize>,
     pub clean_high_only: bool,
     pub resources_open: bool,
@@ -96,6 +97,7 @@ impl App {
             project_groups: Vec::new(),
             expanded_project: None,
             clean_proposals: Vec::new(),
+            clean_rules_error: None,
             clean_filtered: Vec::new(),
             clean_high_only: false,
             resources_open: false,
@@ -349,8 +351,9 @@ impl App {
         self.cursor = 0;
         self.refresh_clean_proposals();
         self.status = format!(
-            "Clean: {} candidate(s) [c back, H high-only]",
-            self.clean_filtered.len()
+            "Clean: {} candidate(s) [c back, H high-only]{}",
+            self.clean_filtered.len(),
+            self.clean_rules_warning()
         );
     }
 
@@ -367,8 +370,9 @@ impl App {
             "all confidence levels"
         };
         self.status = format!(
-            "Clean: {} candidate(s) ({filter})",
-            self.clean_filtered.len()
+            "Clean: {} candidate(s) ({filter}){}",
+            self.clean_filtered.len(),
+            self.clean_rules_warning()
         );
     }
 
@@ -380,14 +384,30 @@ impl App {
             self.allow_other_users,
         ) {
             Ok(evaluation) => {
+                self.clean_rules_error = None;
                 self.clean_proposals = evaluation.proposals;
             }
             Err(error) => {
-                self.status = format!("Clean rules: {}", sanitize_cli(&error));
+                self.clean_rules_error = Some(sanitize_cli(&error));
                 self.clean_proposals = propose_leftovers(&self.processes, &self.last_ports);
             }
         }
+        // Drop selected pids the current proposals no longer include (rule
+        // exclusions, exits) so an invisible process is never signalled.
+        if self.in_clean_list() {
+            let proposal_pids: std::collections::HashSet<u32> =
+                self.clean_proposals.iter().map(|c| c.process.pid).collect();
+            self.selected.retain(|pid| proposal_pids.contains(pid));
+        }
         self.refilter_clean();
+    }
+
+    /// Warning suffix for clean-view status lines while the rule config is broken.
+    fn clean_rules_warning(&self) -> String {
+        self.clean_rules_error
+            .as_ref()
+            .map(|error| format!(" — rules not applied: {error}"))
+            .unwrap_or_default()
     }
 
     fn refilter_clean(&mut self) {
@@ -1390,5 +1410,17 @@ mod tests {
         app.searching = false;
         app.request_kill_confirm(false, false);
         assert!(!app.should_auto_refresh_stats());
+    }
+    #[test]
+    fn clean_refresh_prunes_selection_of_non_candidates() {
+        let mut app =
+            App::with_processes(vec![proc(424242, "definitely-not-a-dev-stack-xyz", vec![])]);
+        app.view_mode = ViewMode::Clean;
+        app.selected.insert(424242);
+        app.refresh_clean_proposals();
+        assert!(
+            app.selected.is_empty(),
+            "selection must not outlive the candidate list"
+        );
     }
 }

@@ -136,22 +136,23 @@ pub fn confirm_or_pick_from(
 
 /// Print `prompt` with the selection hint, read one line, and parse it.
 ///
-/// Invalid input prints a warning and returns an empty selection, same as cancel.
+/// Invalid input prints a warning and returns `None` so callers can tell it
+/// apart from an explicit cancel (`Some(vec![])`).
 pub fn prompt_selection(
     prompt: &str,
     total: usize,
     high: ParseHigh<'_>,
     reader: &mut dyn BufRead,
-) -> io::Result<Vec<usize>> {
+) -> io::Result<Option<Vec<usize>>> {
     print!("{} {} ", prompt, style::dim("[1,2,...]"));
     io::stdout().flush()?;
     let mut buf = String::new();
     reader.read_line(&mut buf)?;
     match parse_selection(&buf, total, high) {
-        Some(indices) => Ok(indices),
+        Some(indices) => Ok(Some(indices)),
         None => {
             println!("{}", style::warn("Invalid selection."));
-            Ok(Vec::new())
+            Ok(None)
         }
     }
 }

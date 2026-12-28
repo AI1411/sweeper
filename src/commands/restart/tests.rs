@@ -281,3 +281,38 @@ fn shell_join_quotes_spaces() {
         "node 'my app.js'"
     );
 }
+
+#[test]
+fn invalid_interactive_selection_is_no_match_not_cancelled() {
+    let mut first = proc(vec!["sh".into()], Some("/tmp".into()));
+    first.pid = 111;
+    let mut second = first.clone();
+    second.pid = 222;
+    let procs = vec![first, second];
+
+    let mut invalid = &b"9\n"[..];
+    let resolution = resolve_restart_process(
+        &procs,
+        &[],
+        &RestartQuery::Port(3000),
+        false,
+        false,
+        true,
+        &mut invalid,
+    )
+    .unwrap();
+    assert!(matches!(resolution, RestartResolution::NoMatch));
+
+    let mut cancel = &b"q\n"[..];
+    let resolution = resolve_restart_process(
+        &procs,
+        &[],
+        &RestartQuery::Port(3000),
+        false,
+        false,
+        true,
+        &mut cancel,
+    )
+    .unwrap();
+    assert!(matches!(resolution, RestartResolution::Cancelled));
+}

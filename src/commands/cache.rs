@@ -226,6 +226,7 @@ fn choose_cache_indices(
         ParseHigh::None,
         reader,
     )
+    .map(|indices| indices.unwrap_or_default())
 }
 
 fn clean_selected_caches(
