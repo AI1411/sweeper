@@ -9,9 +9,36 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct SweeperConfig {
     #[serde(default)]
+    pub check: CheckConfig,
+    #[serde(default)]
     pub clean: CleanConfig,
     #[serde(default)]
     pub tui: TuiConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CheckConfig {
+    pub free: Vec<u16>,
+    pub listen: Vec<u16>,
+}
+
+impl CheckConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for &port in self.free.iter().chain(&self.listen) {
+            if port == 0 {
+                return Err("check ports must be in 1..=65535".into());
+            }
+            if !seen.insert(port) {
+                return Err(format!("duplicate or conflicting check for port {port}"));
+            }
+        }
+        if seen.is_empty() {
+            return Err("define [check] with free or listen ports in .sweeper.toml".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
