@@ -16,7 +16,7 @@ pub fn infer_git_branch(project_path: &str) -> Option<String> {
         .take(8)
         .find(|root| root.join(".git").symlink_metadata().is_ok())?;
     let marker = root.join(".git");
-    let kind = marker.symlink_metadata().ok()?.file_type();
+    let kind = marker.metadata().ok()?.file_type();
     let git_dir = if kind.is_dir() {
         marker
     } else if kind.is_file() {
@@ -117,6 +117,19 @@ pub fn enrich_project_path(path: &str) -> (Option<String>, Option<String>) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn follows_symlinked_git_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = dir.path().join("metadata");
+        fs::create_dir(&git).unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/linked\n").unwrap();
+        std::os::unix::fs::symlink(&git, dir.path().join(".git")).unwrap();
+        assert_eq!(
+            infer_git_branch(dir.path().to_str().unwrap()).as_deref(),
+            Some("linked")
+        );
+    }
 
     #[test]
     fn parses_git_branch_from_head() {
