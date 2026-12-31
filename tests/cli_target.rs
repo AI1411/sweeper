@@ -21,6 +21,19 @@ fn growth_json_reports_bytes_for_a_surviving_process_without_prompting() {
     let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert!(value["elapsed_secs"].as_f64().unwrap() >= 1.0);
     let rows = value["processes"].as_array().unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let worker = std::fs::read_link("/proc/thread-self").unwrap();
+        let tid: u32 = worker
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(tid, std::process::id());
+        assert!(!rows.iter().any(|r| r["pid"] == tid));
+    }
     let row = rows
         .iter()
         .find(|r| r["pid"] == std::process::id())

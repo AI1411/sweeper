@@ -3,17 +3,34 @@ use std::time::{Duration, Instant};
 
 use crate::json_output::{emit_json, GrowthRow};
 use crate::memory::format_bytes;
-use crate::process::list::list_processes;
 use crate::sanitize::sanitize_cli;
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 type Sample = HashMap<(u32, u64), (String, u64)>;
 
-fn sample() -> Sample {
-    list_processes()
-        .into_iter()
-        .filter(|p| p.pid != std::process::id() && p.start_time != 0 && !p.is_zombie)
-        .map(|p| ((p.pid, p.start_time), (p.name, p.memory_bytes)))
-        .collect()
+fn sample() -> anyhow::Result<Sample> {
+    let mut sys = System::new()?;
+    // Linux tasks share the process RSS and must not be ranked separately.
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().without_tasks().with_memory(),
+    );
+    Ok(sys
+        .processes()
+        .values()
+        .filter(|p| {
+            p.pid().as_u32() != std::process::id()
+                && p.start_time() != 0
+                && p.status() != ProcessStatus::Zombie
+        })
+        .map(|p| {
+            (
+                (p.pid().as_u32(), p.start_time()),
+                (p.name().to_string_lossy().into_owned(), p.memory()),
+            )
+        })
+        .collect())
 }
 
 fn rank(before: &Sample, after: Sample) -> Vec<GrowthRow> {
@@ -35,10 +52,10 @@ fn rank(before: &Sample, after: Sample) -> Vec<GrowthRow> {
 }
 
 pub fn run(duration: Duration, json: bool) -> anyhow::Result<()> {
-    let first = sample();
+    let first = sample()?;
     let start = Instant::now();
     std::thread::sleep(duration);
-    let second = sample();
+    let second = sample()?;
     let elapsed = start.elapsed().as_secs_f64();
     let rows = rank(&first, second);
     if json {
