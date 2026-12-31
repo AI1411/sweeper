@@ -82,14 +82,54 @@ fn pids_for_port_lsof(port: u16) -> Result<Vec<u32>> {
     let port_arg = format!("-iTCP:{port}");
     let output = external::output(Tool::Lsof, &["-nP", &port_arg, "-sTCP:LISTEN", "-t"])
         .map_err(|e| SweeperError::Lsof(e.to_string()))?;
+    if !output.status.success()
+        && !(lsof_exit_means_no_matches(output.status.code(), output.stdout.is_empty())
+            && output.stderr.is_empty())
+    {
+        return Err(SweeperError::Lsof(output.status.to_string()));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut pids = Vec::new();
     for line in text.lines() {
-        if let Ok(pid) = line.trim().parse::<u32>() {
+        pids.push(
+            line.trim()
+                .parse::<u32>()
+                .map_err(|_| SweeperError::Lsof("invalid PID".into()))?,
+        );
+    }
+    Ok(pids)
+}
+
+/// Fresh, read-only observations. An unknown socket owner is not a free port.
+pub(crate) fn observe_ports(ports: &[u16]) -> Result<HashMap<u16, Vec<Option<u32>>>> {
+    let mut result: HashMap<_, Vec<_>> = ports.iter().map(|&port| (port, vec![])).collect();
+    #[cfg(target_os = "linux")]
+    for (port, pid) in ports_native::observe_listeners()? {
+        if let Some(pids) = result.get_mut(&port) {
             pids.push(pid);
         }
     }
-    Ok(pids)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let listeners = ports_native::try_listening_ports()
+            .transpose()?
+            .unwrap_or_default();
+        for (port, pid) in listeners {
+            if let Some(pids) = result.get_mut(&port) {
+                pids.push(Some(pid));
+            }
+        }
+        for (&port, pids) in &mut result {
+            if pids.is_empty() {
+                pids.extend(pids_for_port_lsof(port)?.into_iter().map(Some));
+            }
+        }
+    }
+    for pids in result.values_mut() {
+        pids.sort_unstable();
+        pids.dedup();
+    }
+    Ok(result)
 }
 
 fn select_native_or_lsof<T>(

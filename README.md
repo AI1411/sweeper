@@ -90,10 +90,13 @@ sw doctor       # diagnose setup
 | `sw cache` | — | Scan common dev tool caches (npm, cargo, pnpm) |
 | `sw cache clean` | — | Clean selected dev caches after confirmation |
 | `sw watch :<port>` | — | Poll until port is listening or free |
+| `sw trace :<port>` | — | Follow port ownership changes until Ctrl+C |
 | `sw doctor` | — | Diagnose setup (permissions, port lookup, config paths) |
 | `sw completions <shell>` | — | Generate shell completions (`bash`, `zsh`, `fish`) |
 
 ### Command notes
+
+- **`sw trace :3000`** prints the initial state and changes (LISTEN, FREE, ERROR) with UTC timestamps. When a single listener replaces another under the same parent PID and start time, the parent is a possible restarter, not proof of causation. This read-only command polls every 0.5s, so short transitions or listeners hidden by OS permissions may be missed. Use `sw trace :3000 --json` for one JSON object per event; stop with Ctrl+C.
 
 - **Kill selection**: After `sw node`, `sw :3000`, or `sw clean` lists matches, answer `Kill all?` or pick rows with `1,3`, ranges (`1-3`), `all`, `high` (clean only), or `q`. Empty Enter cancels.
 - **`sw <name>`**: An empty or whitespace-only query is a usage error (exit 2). The running `sw` process, its other threads, and its ancestors are never selected, so the query cannot match the command that contains it.

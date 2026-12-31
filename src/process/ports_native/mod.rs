@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::observe_listeners;
+#[cfg(target_os = "linux")]
 pub use linux::parse_proc_net_tcp_line;
 #[cfg(target_os = "macos")]
 mod macos;
