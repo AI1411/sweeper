@@ -319,16 +319,16 @@ pub fn parse_since_duration(input: &str) -> Option<u64> {
     if input.is_empty() {
         return None;
     }
-    let (num, unit) = input.split_at(input.len().saturating_sub(1));
+    let (num, unit) = input.split_at_checked(input.len().saturating_sub(1))?;
     let value: u64 = num.parse().ok()?;
     match unit {
         "s" => Some(value),
-        "m" => Some(value * 60),
-        "h" => Some(value * 3600),
-        "d" => Some(value * 86400),
+        "m" => value.checked_mul(60),
+        "h" => value.checked_mul(3600),
+        "d" => value.checked_mul(86400),
         _ => {
             let value: u64 = input.parse().ok()?;
-            Some(value * 3600)
+            value.checked_mul(3600)
         }
     }
 }
