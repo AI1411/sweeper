@@ -12,6 +12,7 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubCommand {
     Ports,
+    ProjectPorts,
     Top,
     Clean {
         exclude: Vec<String>,
@@ -162,7 +163,11 @@ pub struct Cli {
 #[derive(Debug, ClapSubcommand)]
 enum RawSub {
     #[command(visible_alias = "p")]
-    Ports,
+    Ports {
+        /// Include the inferred project and Git branch
+        #[arg(long)]
+        project: bool,
+    },
     #[command(visible_alias = "t")]
     Top,
     #[command(visible_alias = "c")]
@@ -383,7 +388,11 @@ fn unknown_flag(flag: &str) -> ! {
 fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Result<Target, String> {
     if let Some(sub) = subcommand {
         return Ok(match sub {
-            RawSub::Ports => Target::Sub(SubCommand::Ports),
+            RawSub::Ports { project } => Target::Sub(if project {
+                SubCommand::ProjectPorts
+            } else {
+                SubCommand::Ports
+            }),
             RawSub::Top => Target::Sub(SubCommand::Top),
             RawSub::Clean {
                 exclude,

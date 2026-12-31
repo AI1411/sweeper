@@ -31,7 +31,7 @@ Pass one process name, or one or more ports. A name together with a port, or mor
 Print changes in TCP listeners and possible common restart parents until Ctrl+C. Polling can miss short transitions. **--json** prints one object per event.
 
 **ports** (**p**)
-List TCP LISTEN ports with process name and PID.
+List TCP LISTEN ports with process name and PID. Add **--project** to include inferred projects and Git branches for your own listeners.
 
 **top** (**t**)  
 Show CPU and memory leaders; interactive kill by rank or PID.
