@@ -129,11 +129,23 @@ fn run() -> anyhow::Result<()> {
         Target::Sub(SubCommand::Trace { port }) => trace::run_trace(port, json)?,
         Target::Sub(SubCommand::Watch {
             ports,
+            http,
             until,
             interval,
             timeout,
             quiet,
         }) => {
+            if let Some(path) = http {
+                use std::time::Duration;
+                return watch::http::watch(
+                    ports[0],
+                    &path,
+                    Duration::from_secs_f64(interval),
+                    timeout.map(Duration::from_secs),
+                    quiet,
+                    json,
+                );
+            }
             let until_mode = match until.as_str() {
                 "free" => watch::WatchUntil::Free,
                 _ => watch::WatchUntil::Listen,
