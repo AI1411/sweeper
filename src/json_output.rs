@@ -57,6 +57,21 @@ impl TopJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PortCheck {
+    pub port: u16,
+    pub expected: &'static str,
+    pub actual: &'static str,
+    pub passed: bool,
+    pub listeners: Vec<CheckListener>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CheckListener {
+    pub pid: Option<u32>,
+    pub process: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct PortRow {
     pub port: u16,
     pub pid: u32,

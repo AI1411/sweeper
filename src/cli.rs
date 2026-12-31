@@ -51,6 +51,7 @@ pub enum SubCommand {
         shell: String,
     },
     Doctor,
+    Check,
     Trace {
         port: u16,
     },
@@ -240,6 +241,8 @@ enum RawSub {
     },
     /// Diagnose common setup problems
     Doctor,
+    /// Check TCP port requirements in the current directory's .sweeper.toml
+    Check,
     /// Follow listener changes and possible restart parents until Ctrl+C
     Trace {
         port: String,
@@ -459,6 +462,7 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             }),
             RawSub::Completions { shell } => Target::Sub(SubCommand::Completions { shell }),
             RawSub::Doctor => Target::Sub(SubCommand::Doctor),
+            RawSub::Check => Target::Sub(SubCommand::Check),
             RawSub::Trace { port } => {
                 let port = port
                     .strip_prefix(':')

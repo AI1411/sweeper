@@ -27,6 +27,9 @@ Pass one process name, or one or more ports. A name together with a port, or mor
 
 ## COMMANDS
 
+**check**
+Compare visible TCP listeners with **[check]** arrays **free** and **listen** in the current directory's **.sweeper.toml**. Exit 0 for success, 1 for a mismatch, 2 for missing or invalid rules, 3 for lookup failure.
+
 **trace** *:port*
 Print changes in TCP listeners and possible common restart parents until Ctrl+C. Polling can miss short transitions. **--json** prints one object per event.
 
