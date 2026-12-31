@@ -37,7 +37,7 @@ fn read_listen_entries(path: &Path) -> Result<Vec<(u16, u64)>> {
     Ok(out)
 }
 
-fn inode_pid_map() -> Result<HashMap<u64, u32>> {
+fn inode_pid_map() -> Result<HashMap<u64, Vec<u32>>> {
     let mut map = HashMap::new();
     let proc = fs::read_dir("/proc").map_err(SweeperError::Io)?;
     for entry in proc {
@@ -62,7 +62,7 @@ fn inode_pid_map() -> Result<HashMap<u64, u32>> {
             if let Some(rest) = link.strip_prefix("socket:[") {
                 if let Some(inode_str) = rest.strip_suffix(']') {
                     if let Ok(inode) = inode_str.parse::<u64>() {
-                        map.insert(inode, pid);
+                        map.entry(inode).or_insert_with(Vec::new).push(pid);
                     }
                 }
             }
@@ -71,24 +71,36 @@ fn inode_pid_map() -> Result<HashMap<u64, u32>> {
     Ok(map)
 }
 
-pub fn observe_listeners() -> Result<Vec<(u16, Option<u32>)>> {
+fn listen_entries() -> Result<Vec<(u16, u64)>> {
     let mut entries = read_listen_entries(Path::new("/proc/net/tcp"))?;
     match read_listen_entries(Path::new("/proc/net/tcp6")) {
         Ok(tcp6) => entries.extend(tcp6),
         Err(SweeperError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    let inode_map = inode_pid_map()?;
-    Ok(entries
-        .into_iter()
-        .map(|(port, inode)| (port, inode_map.get(&inode).copied()))
-        .collect())
+    Ok(entries)
+}
+
+pub fn observe_listeners() -> Result<Vec<(u16, Option<u32>)>> {
+    let entries = listen_entries()?;
+    let owners = inode_pid_map()?;
+    let mut rows = Vec::new();
+    for (port, inode) in entries {
+        match owners.get(&inode) {
+            Some(pids) => rows.extend(pids.iter().map(|&pid| (port, Some(pid)))),
+            None => rows.push((port, None)),
+        }
+    }
+    Ok(rows)
 }
 
 pub fn listening_ports() -> Result<Vec<(u16, u32)>> {
-    let pairs = observe_listeners()?
+    // Keep the existing single-owner selection for signal-sending commands.
+    let entries = listen_entries()?;
+    let owners = inode_pid_map()?;
+    let pairs = entries
         .into_iter()
-        .filter_map(|(port, pid)| Some((port, pid?)))
+        .filter_map(|(port, inode)| Some((port, *owners.get(&inode)?.last()?)))
         .collect();
     Ok(super::dedup_pairs(pairs))
 }

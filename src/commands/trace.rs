@@ -209,6 +209,19 @@ mod tests {
     }
 
     #[test]
+    fn losing_a_worker_on_a_shared_socket_is_not_a_restart() {
+        let mut trace = Trace::default();
+        let mut workers = owner(10, 4, 2, 1).unwrap();
+        workers.extend(owner(11, 5, 2, 1).unwrap());
+        trace.update(Ok(workers));
+        assert!(trace
+            .update(owner(10, 4, 2, 1))
+            .unwrap()
+            .candidate
+            .is_none());
+    }
+
+    #[test]
     fn lookup_error_is_not_free_and_breaks_attribution() {
         let mut trace = Trace::default();
         trace.update(owner(10, 4, 2, 1));
