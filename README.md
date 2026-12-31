@@ -6,6 +6,10 @@ A developer-focused CLI/TUI for finding leftover processes and terminating them 
 
 Binary name: `sw`
 
+[![Sweeper demo: identify the process using port 3000, preview the target, and free the port](docs/sweeper-demo.webp)](docs/sweeper-demo.mp4?raw=true)
+
+[Watch the full demo with sound](docs/sweeper-demo.mp4?raw=true) · 36 seconds · Japanese captions
+
 ## Platform compatibility
 
 | Feature | macOS | Linux |
