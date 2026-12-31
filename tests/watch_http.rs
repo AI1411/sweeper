@@ -66,6 +66,21 @@ fn retries_until_ready_without_logging_body() {
 }
 
 #[test]
+fn waits_for_final_status_after_early_hints() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let worker = serve(
+        server,
+        vec!["HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n".into()],
+    );
+    let out = watch(port, "2", "5");
+    assert!(out.status.success(), "{out:?}");
+    worker.join().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["status"], 204);
+}
+
+#[test]
 fn redirects_are_not_followed_and_last_status_is_reported() {
     let target = TcpListener::bind("127.0.0.1:0").unwrap();
     target.set_nonblocking(true).unwrap();

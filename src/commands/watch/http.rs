@@ -48,6 +48,7 @@ fn probe(port: u16, path: &str, budget: Duration) -> io::Result<u16> {
     }
     let mut buf = [0u8; 16384];
     let mut used = 0;
+    let mut offset = 0;
     while used < buf.len() {
         stream.set_read_timeout(Some(remaining(deadline)?))?;
         let n = stream.read(&mut buf[used..])?;
@@ -55,13 +56,21 @@ fn probe(port: u16, path: &str, budget: Duration) -> io::Result<u16> {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         used += n;
-        let mut headers = [httparse::EMPTY_HEADER; 128];
-        let mut response = httparse::Response::new(&mut headers);
-        let status = response
-            .parse(&buf[..used])
-            .map_err(|_| io::ErrorKind::InvalidData)?;
-        if status.is_complete() {
-            return response.code.ok_or(io::ErrorKind::InvalidData.into());
+        while offset < used {
+            let mut headers = [httparse::EMPTY_HEADER; 128];
+            let mut response = httparse::Response::new(&mut headers);
+            let httparse::Status::Complete(len) = response
+                .parse(&buf[offset..used])
+                .map_err(|_| io::ErrorKind::InvalidData)?
+            else {
+                break;
+            };
+            let code = response.code.ok_or(io::ErrorKind::InvalidData)?;
+            // A protocol switch ends HTTP; other 1xx responses precede a final status.
+            if code == 101 || !(100..200).contains(&code) {
+                return Ok(code);
+            }
+            offset += len;
         }
     }
     Err(io::ErrorKind::InvalidData.into())
