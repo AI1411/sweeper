@@ -93,6 +93,7 @@ sw doctor       # diagnose setup
 | `sw watch :<port>` | — | Poll until port is listening or free |
 | `sw trace :<port>` | — | Follow port ownership changes until Ctrl+C |
 | `sw doctor` | — | Diagnose setup (permissions, port lookup, config paths) |
+| `sw check` | — | Verify project TCP port requirements before startup |
 | `sw completions <shell>` | — | Generate shell completions (`bash`, `zsh`, `fish`) |
 
 ### Command notes
@@ -112,6 +113,24 @@ sw doctor       # diagnose setup
 - **`sw project`**: Recognizes monorepo workspaces (`pnpm-workspace.yaml`, npm `workspaces`, `turbo.json`, `nx.json`) and shows tmux/screen session labels when detected. Different git worktree paths appear as separate groups. Remote/nested tmux sessions may not resolve a session name.
 - **`sw memory`**: `sw memory reclaim` reclaims OrbStack VM memory (confirmation required). `sw memory watch` streams usage (`--interval`, `--containers`). Show mode supports `--sort`, `--warn-above`, and `--leaks`.
 - **`sw watch`**: `sw watch :3000` waits until a process listens. Use `--free` or `--until free` to wait until released. `--interval` defaults to 1s (minimum 0.5s). Distinct from `sw memory watch`.
+
+### Project startup checks
+
+Run `sw check && npm run dev` from the directory containing `.sweeper.toml`.
+Only the file in the current directory is read; parent and user settings are not merged.
+The `[check]` section can coexist with `[clean]`.
+
+```toml
+[check]
+free = [3000, 5173]
+listen = [5432]
+```
+
+`sw check --json` reports `passed` and each port's expected and observed state.
+Exit codes: 0 all match, 1 mismatch, 2 missing or invalid rules, 3 lookup failure.
+Use each port (1–65535) only once. This read-only snapshot neither waits nor starts
+services. LISTEN does not imply application health, and FREE means no visible TCP
+listener, not a guarantee that a later bind will succeed.
 
 ### Project clean rules
 
