@@ -34,7 +34,7 @@ Print changes in TCP listeners and possible common restart parents until Ctrl+C.
 List TCP LISTEN ports with process name and PID. Add **--project** to include inferred projects and Git branches for your own listeners.
 
 **top** (**t**)  
-Show CPU and memory leaders; interactive kill by rank or PID.
+Show CPU and memory leaders; interactive kill by rank or PID. **--growth** *10m* instead samples RSS twice, ten minutes apart, and ranks surviving processes by signed change without a kill prompt. Units: s, m, h, d.
 
 **clean** (**c**)  
 Propose leftover dev candidates (orphans, stale listeners, zombies). Never auto-kills. After the list, confirm all or pick with `1-3`, `all`, `high`, or `q`. User and project clean rules can exclude processes or adjust stale-server detection; **--explain-rules** prints applied decisions.
