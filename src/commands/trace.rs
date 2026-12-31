@@ -159,3 +159,65 @@ pub fn run_trace(port: u16, json: bool) -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(pid: u32, start: u64, parent: u32, born: u64) -> Observation {
+        let identity = |pid, start| Identity {
+            pid: Some(pid),
+            start_time: Some(start),
+            name: None,
+        };
+        Ok(vec![Listener {
+            process: identity(pid, start),
+            parent: Some(identity(parent, born)),
+        }])
+    }
+
+    #[test]
+    fn reports_only_changes_and_remembers_owner_across_free() {
+        let mut trace = Trace::default();
+        assert_eq!(trace.update(owner(10, 4, 2, 1)).unwrap().state, "listen");
+        assert!(trace.update(owner(10, 4, 2, 1)).is_none());
+        assert_eq!(trace.update(Ok(vec![])).unwrap().state, "free");
+        assert!(trace.update(Ok(vec![])).is_none());
+        let event = trace.update(owner(11, 5, 2, 1)).unwrap();
+        assert_eq!(event.candidate.unwrap().key(), Some((2, 1)));
+    }
+
+    #[test]
+    fn detects_direct_replacement_and_rejects_unrelated_or_reused_parent() {
+        let mut trace = Trace::default();
+        trace.update(owner(10, 4, 2, 1));
+        assert!(trace
+            .update(owner(10, 5, 2, 1))
+            .unwrap()
+            .candidate
+            .is_some());
+        assert!(trace
+            .update(owner(11, 7, 2, 6))
+            .unwrap()
+            .candidate
+            .is_none());
+        assert!(trace
+            .update(owner(12, 8, 3, 6))
+            .unwrap()
+            .candidate
+            .is_none());
+    }
+
+    #[test]
+    fn lookup_error_is_not_free_and_breaks_attribution() {
+        let mut trace = Trace::default();
+        trace.update(owner(10, 4, 2, 1));
+        assert_eq!(trace.update(Err("lookup".into())).unwrap().state, "error");
+        assert!(trace.update(Err("lookup".into())).is_none());
+        assert!(trace
+            .update(owner(11, 5, 2, 1))
+            .unwrap()
+            .candidate
+            .is_none());
+    }
+}

@@ -27,7 +27,10 @@ Pass one process name, or one or more ports. A name together with a port, or mor
 
 ## COMMANDS
 
-**ports** (**p**)  
+**trace** *:port*
+Print changes in TCP listeners and possible common restart parents until Ctrl+C. Polling can miss short transitions. **--json** prints one object per event.
+
+**ports** (**p**)
 List TCP LISTEN ports with process name and PID.
 
 **top** (**t**)  
