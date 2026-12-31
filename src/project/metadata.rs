@@ -11,10 +11,12 @@ const COMPOSE_FILES: &[&str] = &[
 /// Find the nearest Git checkout, including linked worktrees, without running Git.
 pub fn infer_git_branch(project_path: &str) -> Option<String> {
     let read = |path: &Path| crate::fsutil::read_regular_file_to_string_limited(path, 8192).ok();
-    let root = Path::new(project_path)
-        .ancestors()
-        .take(8)
-        .find(|root| root.join(".git").symlink_metadata().is_ok())?;
+    let root = Path::new(project_path).ancestors().find(|root| {
+        match root.join(".git").symlink_metadata() {
+            Ok(_) => true,
+            Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+        }
+    })?;
     let marker = root.join(".git");
     let kind = marker.metadata().ok()?.file_type();
     let git_dir = if kind.is_dir() {
@@ -148,7 +150,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for branch in ["main", "feature"] {
             let root = dir.path().join(branch);
-            let package = root.join("apps/web");
+            let package = root.join("apps/web/packages/client/src/pages/home/components/sub");
             let git = dir.path().join("worktrees").join(branch);
             fs::create_dir_all(&git).unwrap();
             fs::create_dir_all(&package).unwrap();
