@@ -64,6 +64,20 @@ pub struct PortRow {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PortListing {
+    #[serde(flatten)]
+    pub row: PortRow,
+    #[serde(flatten)]
+    pub project: Option<PortProject>,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct PortProject {
+    pub project: Option<String>,
+    pub git_branch: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct CleanCandidateJson {
     pub pid: u32,
     pub name: String,

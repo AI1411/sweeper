@@ -43,7 +43,8 @@ fn run() -> anyhow::Result<()> {
         Target::Ports(ps) => {
             port::run_ports(&ps, force, tree, dry_run, allow_other_users, assume_yes)?
         }
-        Target::Sub(SubCommand::Ports) => ports_list::run_ports_list(json)?,
+        Target::Sub(SubCommand::Ports) => ports_list::run_ports_list(json, false)?,
+        Target::Sub(SubCommand::ProjectPorts) => ports_list::run_ports_list(json, true)?,
         Target::Sub(SubCommand::Top) => {
             top::run_top(force, tree, dry_run, json, allow_other_users, assume_yes)?
         }
