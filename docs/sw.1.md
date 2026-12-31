@@ -27,6 +27,9 @@ Pass one process name, or one or more ports. A name together with a port, or mor
 
 ## COMMANDS
 
+**watch** *:port* **--http** */health*
+Wait for an HTTP 2xx response on one loopback port. No redirects or proxies. Use **--interval** and **--timeout** in seconds. Cannot be combined with **--free**.
+
 **check**
 Compare visible TCP listeners with **[check]** arrays **free** and **listen** in the current directory's **.sweeper.toml**. Exit 0 for success, 1 for a mismatch, 2 for missing or invalid rules, 3 for lookup failure.
 

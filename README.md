@@ -66,6 +66,7 @@ sw restart :3000 # confirm, stop, and restart a dev server
 sw cache clean --dry-run # preview dev cache cleanup
 sw disk prune --dry-run  # preview Docker cleanup
 sw watch :3000  # wait until a port is listening
+sw watch :3000 --http /health --timeout 60 && npm run test:e2e
 sw m            # OrbStack / Docker memory overview
 sw doctor       # diagnose setup
 ```
@@ -113,6 +114,13 @@ sw doctor       # diagnose setup
 - **`sw project`**: Recognizes monorepo workspaces (`pnpm-workspace.yaml`, npm `workspaces`, `turbo.json`, `nx.json`) and shows tmux/screen session labels when detected. Different git worktree paths appear as separate groups. Remote/nested tmux sessions may not resolve a session name.
 - **`sw memory`**: `sw memory reclaim` reclaims OrbStack VM memory (confirmation required). `sw memory watch` streams usage (`--interval`, `--containers`). Show mode supports `--sort`, `--warn-above`, and `--leaks`.
 - **`sw watch`**: `sw watch :3000` waits until a process listens. Use `--free` or `--until free` to wait until released. `--interval` defaults to 1s (minimum 0.5s). Distinct from `sw memory watch`.
+
+`sw watch :3000 --http /health` waits for a 2xx response from a local HTTP GET
+instead of just a listening socket. It uses IPv4 loopback (IPv6 loopback if
+connection fails), never follows redirects or uses proxies, and does not print
+response bodies. Each request has a 2s limit, capped by the remaining `--timeout`.
+Use `--interval` to set the delay between attempts, `--quiet` for the final result
+or `--json` for status and timeout details. Use one port, without `--free`.
 
 ### Project startup checks
 
