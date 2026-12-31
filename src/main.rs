@@ -1,6 +1,6 @@
 use sweeper::cli::{CacheAction, Cli, DiskAction, SubCommand, Target};
 use sweeper::commands::{
-    cache, clean, completions, disk, docker, doctor, explain, history, memory, name, port,
+    cache, check, clean, completions, disk, docker, doctor, explain, history, memory, name, port,
     ports_list, project, restart, top, trace, watch,
 };
 use sweeper::json_output;
@@ -125,6 +125,7 @@ fn run() -> anyhow::Result<()> {
         }
         Target::Sub(SubCommand::Completions { shell }) => completions::run_completions(&shell)?,
         Target::Sub(SubCommand::Doctor) => doctor::run_doctor(json)?,
+        Target::Sub(SubCommand::Check) => check::run_check(json)?,
         Target::Sub(SubCommand::Trace { port }) => trace::run_trace(port, json)?,
         Target::Sub(SubCommand::Watch {
             ports,

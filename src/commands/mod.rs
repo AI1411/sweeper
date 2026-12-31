@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod check;
 pub mod clean;
 pub mod completions;
 pub mod confirm;
