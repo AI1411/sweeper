@@ -71,18 +71,25 @@ fn inode_pid_map() -> Result<HashMap<u64, u32>> {
     Ok(map)
 }
 
-pub fn listening_ports() -> Result<Vec<(u16, u32)>> {
+pub fn observe_listeners() -> Result<Vec<(u16, Option<u32>)>> {
     let mut entries = read_listen_entries(Path::new("/proc/net/tcp"))?;
-    if let Ok(tcp6) = read_listen_entries(Path::new("/proc/net/tcp6")) {
-        entries.extend(tcp6);
+    match read_listen_entries(Path::new("/proc/net/tcp6")) {
+        Ok(tcp6) => entries.extend(tcp6),
+        Err(SweeperError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     let inode_map = inode_pid_map()?;
-    let mut pairs = Vec::new();
-    for (port, inode) in entries {
-        if let Some(pid) = inode_map.get(&inode) {
-            pairs.push((port, *pid));
-        }
-    }
+    Ok(entries
+        .into_iter()
+        .map(|(port, inode)| (port, inode_map.get(&inode).copied()))
+        .collect())
+}
+
+pub fn listening_ports() -> Result<Vec<(u16, u32)>> {
+    let pairs = observe_listeners()?
+        .into_iter()
+        .filter_map(|(port, pid)| Some((port, pid?)))
+        .collect();
     Ok(super::dedup_pairs(pairs))
 }
 
