@@ -45,6 +45,7 @@ fn run() -> anyhow::Result<()> {
         }
         Target::Sub(SubCommand::Ports) => ports_list::run_ports_list(json, false)?,
         Target::Sub(SubCommand::ProjectPorts) => ports_list::run_ports_list(json, true)?,
+        Target::Sub(SubCommand::Growth(duration)) => top::growth::run(duration, json)?,
         Target::Sub(SubCommand::Top) => {
             top::run_top(force, tree, dry_run, json, allow_other_users, assume_yes)?
         }

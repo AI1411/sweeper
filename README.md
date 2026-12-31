@@ -57,6 +57,7 @@ sw :3000-3010   # port range
 sw p            # list listening ports
 sw p --project  # include project names and Git branches
 sw t            # show CPU / memory leaders
+sw top --growth 10m # compare resident memory over ten minutes
 sw c            # propose leftovers (confirm each kill)
 sw h --last     # most recent kill
 sw project      # list inferred projects
@@ -184,6 +185,16 @@ sw cache --json | jq '.entries[].name'
 sw cache clean npm --yes --json | jq '.freed_bytes'
 sw disk prune --yes --json | jq '.freed_bytes'
 ```
+
+### Measure memory growth
+
+`sw top --growth 30s` takes two RSS samples 30 seconds apart and ranks processes
+by signed change, largest increase first. Use a positive integer with `s`, `m`,
+`h` or `d`. Only processes matching by PID and start time at both endpoints are
+included. This mode never prompts to kill. An increase alone does not prove a leak.
+
+`sw top --growth 30s --json` returns `elapsed_secs` and a `processes` array with
+`pid`, `name`, `start_bytes`, `end_bytes` and signed `delta_bytes`.
 
 ## Options
 

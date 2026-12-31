@@ -2,6 +2,48 @@ use std::process::Command;
 
 use sweeper::cli::{Cli, SubCommand, Target};
 
+#[test]
+fn growth_accepts_units_and_rejects_invalid_durations() {
+    let cli = Cli::parse_from(["sw", "t", "--growth", "10m"]);
+    assert_eq!(
+        cli.target,
+        Target::Sub(SubCommand::Growth(std::time::Duration::from_secs(600)))
+    );
+    for bad in ["0s", "1", "-1m", "10秒", "nan", "18446744073709551615d"] {
+        assert_eq!(run_sw(&["top", "--growth", bad]).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn growth_json_reports_bytes_for_a_surviving_process_without_prompting() {
+    let result = run_sw(&["top", "--growth", "1s", "--json"]);
+    assert!(result.status.success(), "{result:?}");
+    let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(value["elapsed_secs"].as_f64().unwrap() >= 1.0);
+    let rows = value["processes"].as_array().unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let worker = std::fs::read_link("/proc/thread-self").unwrap();
+        let tid: u32 = worker
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(tid, std::process::id());
+        assert!(!rows.iter().any(|r| r["pid"] == tid));
+    }
+    let row = rows
+        .iter()
+        .find(|r| r["pid"] == std::process::id())
+        .unwrap();
+    assert_eq!(
+        row["delta_bytes"].as_i64().unwrap(),
+        row["end_bytes"].as_i64().unwrap() - row["start_bytes"].as_i64().unwrap()
+    );
+}
+
 fn run_sw(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_sw"))
         .args(args)
