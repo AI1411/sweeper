@@ -57,6 +57,7 @@ pub enum SubCommand {
     },
     Watch {
         ports: Vec<u16>,
+        http: Option<String>,
         until: String,
         interval: f64,
         timeout: Option<u64>,
@@ -252,6 +253,9 @@ enum RawSub {
         /// Ports to watch (e.g. :3000 :3001)
         #[arg(value_name = "PORT", required = true)]
         ports: Vec<String>,
+        /// Wait for HTTP 2xx on one loopback port (e.g. /health)
+        #[arg(long, value_name = "PATH")]
+        http: Option<String>,
         /// Wait until port is free (alias for --until free)
         #[arg(long)]
         free: bool,
@@ -473,6 +477,7 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             }
             RawSub::Watch {
                 ports,
+                http,
                 free,
                 until,
                 interval,
@@ -496,7 +501,17 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
                 } else {
                     "listen".to_string()
                 };
+                if let Some(path) = &http {
+                    if parsed_ports.len() != 1 || parsed_ports[0] == 0 || mode == "free" {
+                        return Err("--http requires one nonzero port and cannot be combined with --free or --until free".into());
+                    }
+                    crate::commands::watch::http::validate_path(path)?;
+                    if interval < 0.5 || std::time::Duration::try_from_secs_f64(interval).is_err() {
+                        return Err("--interval must be a finite duration of at least 0.5s".into());
+                    }
+                }
                 Target::Sub(SubCommand::Watch {
+                    http,
                     ports: parsed_ports,
                     until: mode,
                     interval,

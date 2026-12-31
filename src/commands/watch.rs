@@ -7,6 +7,8 @@ use crate::process::ports::{clear_port_cache, pids_for_port};
 use crate::sanitize::sanitize_cli;
 use crate::style;
 
+pub mod http;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchUntil {
     Listen,

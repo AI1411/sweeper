@@ -399,6 +399,7 @@ fn subcommand_watch_ports() {
         cli.target,
         Target::Sub(SubCommand::Watch {
             ports: vec![3000, 3001],
+            http: None,
             until: "listen".into(),
             interval: 1.0,
             timeout: None,
@@ -476,6 +477,7 @@ fn subcommand_watch_free_flag() {
         cli.target,
         Target::Sub(SubCommand::Watch {
             ports: vec![3000],
+            http: None,
             until: "free".into(),
             interval: 1.0,
             timeout: None,
