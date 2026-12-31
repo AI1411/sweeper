@@ -8,10 +8,28 @@ const COMPOSE_FILES: &[&str] = &[
     "compose.yaml",
 ];
 
-/// Read git branch from `.git/HEAD` without spawning `git`.
+/// Find the nearest Git checkout, including linked worktrees, without running Git.
 pub fn infer_git_branch(project_path: &str) -> Option<String> {
-    let head = Path::new(project_path).join(".git/HEAD");
-    let content = fs::read_to_string(head).ok()?;
+    let read = |path: &Path| crate::fsutil::read_regular_file_to_string_limited(path, 8192).ok();
+    let root = Path::new(project_path)
+        .ancestors()
+        .take(8)
+        .find(|root| root.join(".git").symlink_metadata().is_ok())?;
+    let marker = root.join(".git");
+    let kind = marker.symlink_metadata().ok()?.file_type();
+    let git_dir = if kind.is_dir() {
+        marker
+    } else if kind.is_file() {
+        let pointer = read(&marker)?;
+        let target = pointer.trim_end().strip_prefix("gitdir: ")?;
+        if target.is_empty() {
+            return None;
+        }
+        root.join(target)
+    } else {
+        return None;
+    };
+    let content = read(&git_dir.join("HEAD"))?;
     let line = content.trim();
     if let Some(rest) = line.strip_prefix("ref: refs/heads/") {
         let branch = rest.trim();
@@ -110,6 +128,28 @@ mod tests {
             infer_git_branch(dir.path().to_str().unwrap()),
             Some("main".into())
         );
+    }
+
+    #[test]
+    fn linked_worktrees_use_their_own_head_for_nested_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        for branch in ["main", "feature"] {
+            let root = dir.path().join(branch);
+            let package = root.join("apps/web");
+            let git = dir.path().join("worktrees").join(branch);
+            fs::create_dir_all(&git).unwrap();
+            fs::create_dir_all(&package).unwrap();
+            fs::write(
+                root.join(".git"),
+                format!("gitdir: ../worktrees/{branch}\n"),
+            )
+            .unwrap();
+            fs::write(git.join("HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
+            assert_eq!(
+                infer_git_branch(package.to_str().unwrap()).as_deref(),
+                Some(branch)
+            );
+        }
     }
 
     #[test]
