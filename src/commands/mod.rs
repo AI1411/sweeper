@@ -15,4 +15,5 @@ pub mod project;
 pub mod restart;
 pub mod select;
 pub mod top;
+pub mod trace;
 pub mod watch;

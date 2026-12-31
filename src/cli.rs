@@ -50,6 +50,9 @@ pub enum SubCommand {
         shell: String,
     },
     Doctor,
+    Trace {
+        port: u16,
+    },
     Watch {
         ports: Vec<u16>,
         until: String,
@@ -232,6 +235,10 @@ enum RawSub {
     },
     /// Diagnose common setup problems
     Doctor,
+    /// Follow listener changes and possible restart parents until Ctrl+C
+    Trace {
+        port: String,
+    },
     /// Poll until port(s) are listening or free
     Watch {
         /// Ports to watch (e.g. :3000 :3001)
@@ -443,6 +450,14 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             }),
             RawSub::Completions { shell } => Target::Sub(SubCommand::Completions { shell }),
             RawSub::Doctor => Target::Sub(SubCommand::Doctor),
+            RawSub::Trace { port } => {
+                let port = port
+                    .strip_prefix(':')
+                    .and_then(|p| p.parse::<u16>().ok())
+                    .filter(|p| *p != 0)
+                    .ok_or("trace requires one port (e.g. :3000)")?;
+                Target::Sub(SubCommand::Trace { port })
+            }
             RawSub::Watch {
                 ports,
                 free,
