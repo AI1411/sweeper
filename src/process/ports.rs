@@ -119,9 +119,15 @@ pub(crate) fn observe_ports(ports: &[u16]) -> Result<HashMap<u16, Vec<Option<u32
                 pids.push(Some(pid));
             }
         }
-        for (&port, pids) in &mut result {
-            if pids.is_empty() {
-                pids.extend(pids_for_port_lsof(port)?.into_iter().map(Some));
+        if ports.len() == 1 {
+            if let Some(pids) = result.get_mut(&ports[0]).filter(|pids| pids.is_empty()) {
+                pids.extend(pids_for_port_lsof(ports[0])?.into_iter().map(Some));
+            }
+        } else if result.values().any(Vec::is_empty) {
+            for (port, pid) in scan_lsof_listeners()? {
+                if let Some(pids) = result.get_mut(&port) {
+                    pids.push(Some(pid));
+                }
             }
         }
     }
@@ -130,6 +136,32 @@ pub(crate) fn observe_ports(ports: &[u16]) -> Result<HashMap<u16, Vec<Option<u32
         pids.dedup();
     }
     Ok(result)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn scan_lsof_listeners() -> Result<Vec<(u16, u32)>> {
+    let output = external::output(Tool::Lsof, &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"])
+        .map_err(|e| SweeperError::Lsof(e.to_string()))?;
+    if !output.status.success()
+        && !(lsof_exit_means_no_matches(output.status.code(), output.stdout.is_empty())
+            && output.stderr.is_empty())
+    {
+        return Err(SweeperError::Lsof(output.status.to_string()));
+    }
+    let mut pid = None;
+    let mut pairs = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(text) = line.strip_prefix('p') {
+            pid = text.parse().ok();
+        } else if let Some(name) = line.strip_prefix('n') {
+            let port = name.rsplit_once(':').and_then(|(_, p)| p.parse().ok());
+            pairs.push(
+                port.zip(pid)
+                    .ok_or_else(|| SweeperError::Lsof("invalid listener".into()))?,
+            );
+        }
+    }
+    Ok(pairs)
 }
 
 fn select_native_or_lsof<T>(
