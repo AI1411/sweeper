@@ -8,6 +8,8 @@ use crate::style;
 
 use super::confirm::{confirm, read_terminal_line};
 
+pub mod growth;
+
 const TOP_NEEDS_TTY: &str = "\
 sw top kill selection requires a terminal. --yes does not pick a rank. \
 Use --dry-run or --json to list without a prompt. Piped stdin is not accepted";

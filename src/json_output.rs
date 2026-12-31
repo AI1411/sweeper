@@ -10,6 +10,15 @@ pub fn emit_json<T: Serialize>(value: &T) -> anyhow::Result<()> {
 }
 
 #[derive(Debug, Serialize)]
+pub struct GrowthRow {
+    pub pid: u32,
+    pub name: String,
+    pub start_bytes: u64,
+    pub end_bytes: u64,
+    pub delta_bytes: i128,
+}
+
+#[derive(Debug, Serialize)]
 pub struct TopLeaderJson {
     pub rank: usize,
     pub pid: u32,
