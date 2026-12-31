@@ -55,6 +55,7 @@ sw :3000        # find whatever is listening on a port
 sw :3000 :3001  # multiple ports
 sw :3000-3010   # port range
 sw p            # list listening ports
+sw p --project  # include project names and Git branches
 sw t            # show CPU / memory leaders
 sw c            # propose leftovers (confirm each kill)
 sw h --last     # most recent kill
@@ -95,6 +96,8 @@ sw doctor       # diagnose setup
 | `sw completions <shell>` | — | Generate shell completions (`bash`, `zsh`, `fish`) |
 
 ### Command notes
+
+- **`sw ports --project`** adds `PROJECT` and `BRANCH` for listeners owned by the current user, including nested packages and linked Git worktrees. Unavailable values are `-` (`null` for `project` and `git_branch` in `sw p --project --json`). Without the flag, output is unchanged.
 
 - **`sw trace :3000`** prints the initial state and changes (LISTEN, FREE, ERROR) with UTC timestamps. When a single listener replaces another under the same parent PID and start time, the parent is a possible restarter, not proof of causation. This read-only command polls every 0.5s, so short transitions or listeners hidden by OS permissions may be missed. Use `sw trace :3000 --json` for one JSON object per event; stop with Ctrl+C.
 
