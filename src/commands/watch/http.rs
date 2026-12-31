@@ -48,7 +48,6 @@ fn probe(port: u16, path: &str, budget: Duration) -> io::Result<u16> {
     }
     let mut buf = [0u8; 16384];
     let mut used = 0;
-    let mut offset = 0;
     while used < buf.len() {
         stream.set_read_timeout(Some(remaining(deadline)?))?;
         let n = stream.read(&mut buf[used..])?;
@@ -56,6 +55,7 @@ fn probe(port: u16, path: &str, budget: Duration) -> io::Result<u16> {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         used += n;
+        let mut offset = 0;
         while offset < used {
             let mut headers = [httparse::EMPTY_HEADER; 128];
             let mut response = httparse::Response::new(&mut headers);
@@ -71,6 +71,10 @@ fn probe(port: u16, path: &str, budget: Duration) -> io::Result<u16> {
                 return Ok(code);
             }
             offset += len;
+        }
+        if offset > 0 {
+            buf.copy_within(offset..used, 0);
+            used -= offset;
         }
     }
     Err(io::ErrorKind::InvalidData.into())
