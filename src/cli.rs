@@ -14,6 +14,7 @@ pub enum SubCommand {
     Ports,
     ProjectPorts,
     Top,
+    Growth(std::time::Duration),
     Clean {
         exclude: Vec<String>,
         explain_rules: bool,
@@ -169,7 +170,11 @@ enum RawSub {
         project: bool,
     },
     #[command(visible_alias = "t")]
-    Top,
+    Top {
+        /// Compare RSS over a duration (e.g. 30s, 10m, 1h) without a kill prompt
+        #[arg(long, value_name = "DURATION", value_parser = growth_duration)]
+        growth: Option<std::time::Duration>,
+    },
     #[command(visible_alias = "c")]
     Clean {
         /// Exclude candidates whose name or PID contains this pattern (repeatable)
@@ -393,7 +398,9 @@ fn resolve_target(subcommand: Option<RawSub>, raw_targets: Vec<String>) -> Resul
             } else {
                 SubCommand::Ports
             }),
-            RawSub::Top => Target::Sub(SubCommand::Top),
+            RawSub::Top { growth } => {
+                Target::Sub(growth.map_or(SubCommand::Top, SubCommand::Growth))
+            }
             RawSub::Clean {
                 exclude,
                 explain_rules,
@@ -558,6 +565,19 @@ fn render_targets(raw_targets: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn growth_duration(text: &str) -> Result<std::time::Duration, String> {
+    let error = "expected a positive duration with s, m, h or d (e.g. 10m)";
+    let digits = text.strip_suffix(['s', 'm', 'h', 'd']).ok_or(error)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error.into());
+    }
+    crate::history::parse_since_duration(text)
+        .filter(|&secs| secs > 0)
+        .map(std::time::Duration::from_secs)
+        .filter(|&duration| std::time::Instant::now().checked_add(duration).is_some())
+        .ok_or_else(|| error.into())
 }
 
 fn parse_watch_ports(tokens: Vec<String>) -> Result<Vec<u16>, String> {
